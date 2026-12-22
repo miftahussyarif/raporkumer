@@ -47,10 +47,21 @@
 	const anySelected = $derived.by(() => selectedIds.length > 0);
 	const allSelected = $derived.by(() => totalData > 0 && selectedIds.length === totalData);
 	const canManage = $derived.by(() => data.tableReady && !!data.kelasId);
-	// Restrict editing for wali_asuh
+	// Restrict editing for wali_asuh and user (guru mapel)
 	const canEdit = $derived.by(() => {
 		const u = page.data.user as { type?: string } | null | undefined;
-		return u?.type !== 'wali_asuh';
+		if (u?.type === 'wali_asuh' || u?.type === 'user') return false;
+		// Wali kelas di kelas bukan miliknya: turun ke level guru (tidak bisa menambah).
+		if (u?.type === 'wali_kelas' && data.kelasId != null) {
+			const cuid = u as unknown as { kelasId?: number | null; ownKelasIds?: number[] | null };
+			const ownIds = cuid.ownKelasIds?.length
+				? cuid.ownKelasIds
+				: cuid.kelasId != null
+					? [cuid.kelasId]
+					: [];
+			if (ownIds.length > 0 && !ownIds.includes(data.kelasId)) return false;
+		}
+		return true;
 	});
 	const addSaveDisabled = $derived.by(
 		() => addSubmitting || !addNamaInput.trim() || !data.kelasId || !data.tableReady
@@ -245,7 +256,7 @@
 				</p>
 			{/if}
 		</div>
-		<div class="flex flex-row">
+		<div class="flex flex-row max-sm:w-full">
 			{#if anySelected}
 				<button
 					type="button"
@@ -259,7 +270,7 @@
 				</button>
 			{:else}
 				<button
-					class="btn btn-soft rounded-r-none shadow-none"
+					class="btn btn-soft rounded-r-none shadow-none max-sm:flex-1"
 					disabled={!canManage || !canEdit}
 					onclick={toggleAddRow}
 					title={!canEdit ? 'Anda tidak memiliki izin untuk menambah' : ''}
@@ -426,7 +437,7 @@
 									<label class="flex flex-col gap-2" aria-busy={submitting}>
 										<input
 											bind:this={addInputRef}
-											class="input input-sm bg-base-200 dark:bg-base-100 w-full dark:border-none"
+											class="input input-sm bg-base-200 dark:bg-base-300 w-full dark:border-none"
 											placeholder="Masukkan nama ekstrakurikuler"
 											name="nama"
 											value={addNamaInput}
@@ -504,7 +515,7 @@
 										<label class="flex flex-col gap-2" aria-busy={submitting}>
 											<input
 												bind:this={editingInputRef}
-												class="input input-sm bg-base-200 dark:bg-base-100 w-full dark:border-none"
+												class="input input-sm bg-base-200 dark:bg-base-300 w-full dark:border-none"
 												placeholder="Masukkan nama ekstrakurikuler"
 												name="nama"
 												value={editingNamaInput}

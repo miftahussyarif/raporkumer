@@ -1,54 +1,63 @@
-Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
-======================================================================================
+RAPKUMER LICENSE
 
-Ringkasan singkat
------------------
-Lisensi ini memungkinkan orang untuk menyalin, mendistribusikan, menampilkan, dan membuat adaptasi dari karya sepanjang mereka memberikan atribusi kepada pemegang hak (Atribusi), tidak menggunakan karya untuk keperluan komersial (NonKomersial), dan jika mereka membuat adaptasi, mendistribusikannya di bawah lisensi yang sama (ShareAlike).
+Copyright (c) 2026 Rapkumer
 
-Tautan resmi:
-- Ringkasan lisensi: https://creativecommons.org/licenses/by-nc-sa/4.0/deed.id
-- Teks hukum lengkap: https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.id
+Dengan menggunakan, menyalin, memodifikasi, atau mendistribusikan perangkat lunak ini, Anda dianggap telah menyetujui seluruh ketentuan lisensi berikut.
 
-Izin umum (secara ringkas)
-- Anda boleh berbagi (menyalin dan menyebarluaskan) karya ini.
-- Anda boleh membuat adaptasi (mengubah, memodifikasi) asalkan versi turunan
-  dilisensikan di bawah syarat yang sama (ShareAlike).
+1. IZIN PENGGUNAAN
+Anda diizinkan untuk:
+- Menggunakan perangkat lunak ini untuk keperluan pribadi.
+- Menggunakan perangkat lunak ini untuk pendidikan atau pembelajaran.
+- Menggunakan perangkat lunak ini untuk penelitian.
+- Mempelajari cara kerja kode sumber.
+- Memodifikasi kode sumber sesuai kebutuhan.
+- Mengirimkan perbaikan (bug fix), fitur baru, atau kontribusi lainnya ke repositori resmi Rapkumer.
 
-Pembatasan utama
-- Atribusi: Berikan kredit yang sesuai, tautan ke lisensi, dan beri tahu jika ada perubahan.
-- NonKomersial: Dilarang menggunakan materi untuk tujuan komersial tanpa izin tertulis.
+2. PENYALINAN DAN DISTRIBUSI
+Anda diperbolehkan menyalin dan mendistribusikan perangkat lunak ini, baik dalam bentuk asli maupun yang telah dimodifikasi, dengan syarat:
+- Seluruh isi lisensi ini tetap disertakan.
+- Pemberitahuan hak cipta (copyright notice) tetap dipertahankan.
+- Tidak menghilangkan identitas pengembang asli.
 
-Penafian & hukum lain
-Lisensi ini tidak menggantikan hak privasi, hak potret, paten, merek dagang, atau hak moral. Pastikan mematuhi hukum lokal saat menggunakan materi.
+3. LARANGAN PENGGUNAAN KOMERSIAL
+Perangkat lunak ini tidak boleh digunakan untuk tujuan komersial dalam bentuk apa pun.
+Larangan ini mencakup, tetapi tidak terbatas pada:
+- Menjual perangkat lunak ini.
+- Menjual versi yang telah dimodifikasi.
+- Menjual hasil turunan dari perangkat lunak ini.
+- Menjual lisensi penggunaan perangkat lunak ini.
+- Menyewakan perangkat lunak ini.
+- Memberikan akses berbayar terhadap perangkat lunak ini.
+- Memungut biaya untuk mengunduh perangkat lunak ini.
+- Menawarkan layanan instalasi, konfigurasi, atau dukungan dengan menjadikan perangkat lunak ini sebagai produk utama yang diperjualbelikan.
+- Menggunakan perangkat lunak ini sebagai bagian dari produk atau layanan komersial tanpa izin tertulis dari pemegang hak cipta.
+Jika Anda ingin menggunakan Rapkumer untuk keperluan komersial, Anda wajib memperoleh izin tertulis dari pemegang hak cipta terlebih dahulu.
 
-Pengecualian pada Aset Statis
------------------------------
-Untuk kejelasan: beberapa aset grafis yang disertakan dalam folder `static/` tidak dicakup oleh lisensi CC BY-NC-SA 4.0 dari repositori ini. Aset-aset ini dapat memiliki lisensi atau izin terpisah; mereka disebutkan di bawah ini dan dikecualikan dari cakupan CC BY-NC-SA 4.0:
+4. ATRIBUSI
+Apabila Anda mendistribusikan perangkat lunak ini atau versi yang telah dimodifikasi, Anda wajib:
+- Mencantumkan kredit kepada pengembang asli Rapkumer.
+- Menyertakan tautan ke repositori resmi Rapkumer.
+- Menjelaskan bahwa perangkat lunak telah dimodifikasi apabila memang ada perubahan.
 
-- static/bg-certificate.png
-- static/bg-certificate2.png
-- static/garudaPancasila.png
-- static/logo-kumer.png
-- static/tutwuri-bw.png
-- static/tutwuri.png
+5. CAKUPAN LISENSI
+Lisensi ini berlaku untuk:
+- Seluruh kode sumber dalam repositori ini.
+- static/logo.png
+- static/logo.ico
+- static/favicon.ico
+- static/favicon.png
+- static/bipmap2.png
 
-Jika Anda ingin menggunakan salah satu aset di atas, periksa lisensi atau izin yang terkait dengan aset tersebut. Jika lisensi asli tidak tersedia dalam repositori, silakan hubungi tim pengembang untuk meminta klarifikasi atau izin penggunaan.
+Seluruh aset lain yang tidak disebutkan di atas (termasuk file lain di dalam folder static/) tetap mengikuti lisensi masing-masing sesuai dengan pemegang hak cipta yang bersangkutan.
 
-Kredit Ikon
------------
-Ikon yang ada di `src/lib/icons` berasal dari proyek Feather (Feather Icons):
-https://github.com/feathericons/feather
+6. IKON PIHAK KETIGA
+Ikon pada folder:
+src/lib/icons/
+berasal dari proyek Feather Icons dan dilisensikan di bawah lisensi MIT.
+Hak penggunaan ikon tersebut mengikuti ketentuan lisensi MIT dan tidak tunduk pada lisensi Rapkumer.
 
-Feather Icons dirilis di bawah lisensi MIT. Penggunaan ikon harus mematuhi syarat-syarat lisensi MIT.
-Disarankan untuk mencantumkan kredit/tautan saat ikon digunakan di luar konteks teknis internal.
+7. PENAFIAN
+PERANGKAT LUNAK INI DISEDIAKAN "SEBAGAIMANA ADANYA" (AS IS), TANPA JAMINAN DALAM BENTUK APA PUN, BAIK TERSURAT MAUPUN TERSIRAT.
+PEMEGANG HAK CIPTA TIDAK BERTANGGUNG JAWAB ATAS KERUSAKAN, KEHILANGAN DATA, GANGGUAN OPERASIONAL, ATAU KERUGIAN LAIN YANG TIMBUL AKIBAT PENGGUNAAN, KETIDAKMAMPUAN MENGGUNAKAN, ATAU HASIL PENGGUNAAN PERANGKAT LUNAK INI.
 
-Catatan tambahan untuk pengembang
----------------------------------
-- File ini adalah salinan informasi lisensi yang relevan untuk repositori ini dan berisi pengecualian
-  spesifik yang diterapkan oleh pemilik repositori.
-- Untuk kebutuhan hukum formal atau komersial, baca teks hukum lengkap di tautan resmi
-  Creative Commons atau konsultasikan penasihat hukum.
-
----
-Dibuat dan ditautkan oleh tim Raporkumer.
-
+Rapkumer - Administrasi Guru Terpadu

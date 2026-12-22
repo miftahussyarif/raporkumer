@@ -12,12 +12,13 @@
 
 	let { data } = $props();
 
-	// Restrict editing for wali_asuh
+	// Restrict editing for wali_asuh and user (guru mapel)
 	const canEdit = $derived.by(() => {
 		const u = page.data.user as { type?: string } | null | undefined;
-		return u?.type !== 'wali_asuh';
+		return u?.type !== 'wali_asuh' && u?.type !== 'user';
 	});
 
+	// svelte-ignore state_referenced_locally
 	let kelas = `${data.murid.kelas?.nama || '-'} Fase ${data.murid.kelas?.fase || '-'}`;
 	let deletingFoto = $state(false);
 	let isUploadModalOpen = $state(false);
@@ -50,10 +51,15 @@
 				if (!detail) return;
 				// match by id
 				if (String(detail.id) === String(data?.murid?.id)) {
-					// include timestamp in foto field to bust cache when filename unchanged
-					const newFoto = detail?.foto ? `${detail.foto}${detail.t ? `?t=${detail.t}` : ''}` : null;
-					// reassign `data` so runes reactivity picks up change
-					data = { ...data, murid: { ...(data.murid ?? {}), foto: newFoto } };
+					// replace all fields with the fresh data from the server
+					data = {
+						...data,
+						murid: {
+							...(data.murid ?? {}),
+							...detail,
+							foto: typeof detail.foto === 'string' ? detail.foto : null
+						}
+					};
 					// Mark that data was updated, will force refresh on next modal open
 					dataWasUpdated = true;
 				}
@@ -99,7 +105,7 @@
 							// Dispatch custom event to notify other components
 							window.dispatchEvent(
 								new CustomEvent('murid:updated', {
-									detail: { id: data.murid.id, foto: null, t: Date.now() }
+									detail: { id: data.murid.id, foto: null }
 								})
 							);
 							toast({ message: 'Foto berhasil dihapus', type: 'success' });
@@ -136,7 +142,13 @@
 	<div class="join join-vertical w-full max-w-full">
 		<div class="tabs tabs-box">
 			<!-- data Murid -->
-			<input type="radio" name="tab-detil-murid" class="tab" aria-label="Data Murid" checked />
+			<input
+				type="radio"
+				name="tab-detil-murid"
+				class="tab pointer-events-auto"
+				aria-label="Data Murid"
+				checked
+			/>
 			<div class="tab-content bg-base-100 p-4">
 				<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 					<!-- Foto murid (placeholder) -->
@@ -155,28 +167,30 @@
 							{/if}
 						</div>
 						<div class="mt-4 flex flex-row sm:mx-auto sm:mt-0">
-							<button
-								class="btn btn-soft rounded-l-md shadow-none"
-								type="button"
-								onclick={() => (isUploadModalOpen = true)}
-								disabled={!canEdit}
-								title={!canEdit ? 'Anda tidak memiliki izin untuk mengubah foto' : ''}
-								aria-label="Ubah Foto Murid"
-							>
-								<Icon name="edit" />
-								Ubah
-							</button>
-							<button
-								class="btn btn-soft btn-error rounded-r-md shadow-none"
-								type="button"
-								onclick={deleteFoto}
-								disabled={deletingFoto || !photoSrc || !canEdit}
-								title={!canEdit ? 'Anda tidak memiliki izin untuk menghapus foto' : ''}
-								aria-label="Hapus Foto Murid"
-							>
-								<Icon name="del" />
-								Hapus
-							</button>
+							<div class="join">
+								<button
+									class="btn btn-sm btn-soft join-item shadow-none"
+									type="button"
+									onclick={() => (isUploadModalOpen = true)}
+									disabled={!canEdit}
+									title={!canEdit ? 'Anda tidak memiliki izin untuk mengubah foto' : ''}
+									aria-label="Ubah Foto Murid"
+								>
+									<Icon name="edit" />
+									Ubah
+								</button>
+								<button
+									class="btn btn-sm btn-soft btn-error join-item shadow-none"
+									type="button"
+									onclick={deleteFoto}
+									disabled={deletingFoto || !photoSrc || !canEdit}
+									title={!canEdit ? 'Anda tidak memiliki izin untuk menghapus foto' : ''}
+									aria-label="Hapus Foto Murid"
+								>
+									<Icon name="del" />
+									Hapus
+								</button>
+							</div>
 						</div>
 					</div>
 					<!-- Data fields (kept as two-column grid inside the right area) -->
@@ -195,7 +209,12 @@
 				</div>
 			</div>
 			<!-- data Orang Tua -->
-			<input type="radio" name="tab-detil-murid" class="tab" aria-label="Data Orang Tua" />
+			<input
+				type="radio"
+				name="tab-detil-murid"
+				class="tab pointer-events-auto"
+				aria-label="Data Orang Tua"
+			/>
 			<div class="tab-content bg-base-100 p-4">
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					{@render field('Nama Ayah', data.murid.ayah?.nama)}
@@ -209,7 +228,12 @@
 				</div>
 			</div>
 			<!-- data Alamat Murid -->
-			<input type="radio" name="tab-detil-murid" class="tab" aria-label="Data Alamat Murid" />
+			<input
+				type="radio"
+				name="tab-detil-murid"
+				class="tab pointer-events-auto"
+				aria-label="Data Alamat Murid"
+			/>
 			<div class="tab-content bg-base-100 p-4">
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					{@render field('Jalan', data.murid.alamat?.jalan)}
@@ -220,7 +244,12 @@
 				</div>
 			</div>
 			<!-- data Wali -->
-			<input type="radio" name="tab-detil-murid" class="tab" aria-label="Data Wali" />
+			<input
+				type="radio"
+				name="tab-detil-murid"
+				class="tab pointer-events-auto"
+				aria-label="Data Wali"
+			/>
 			<div class="tab-content bg-base-100 p-4">
 				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 					{@render field('Nama Wali', data.murid.wali?.nama)}
@@ -229,16 +258,32 @@
 					{@render field('Kontak', data.murid.wali?.kontak)}
 				</div>
 			</div>
+			<!-- data Wali Asuh -->
+			<input
+				type="radio"
+				name="tab-detil-murid"
+				class="tab pointer-events-auto"
+				aria-label="Wali Asuh"
+			/>
+			<div class="tab-content bg-base-100 p-4">
+				<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+					{@render field('Nama Wali Asuh', data.murid.waliAsuhNama)}
+					{@render field('NIP Wali Asuh', data.murid.waliAsuhNip)}
+				</div>
+			</div>
 		</div>
 	</div>
 </div>
 
-<div class="mt-4 flex flex-col gap-2 sm:flex-row">
-	<a class="btn btn-soft shadow-none" href="/murid">
+<div class="mt-4 flex flex-row justify-between gap-2">
+	<button
+		type="button"
+		class="btn btn-soft pointer-events-auto shadow-none"
+		onclick={() => history.back()}
+	>
 		<Icon name="close" />
 		Tutup
-	</a>
-	<div class="flex-1"></div>
+	</button>
 
 	{#if canEdit}
 		<a

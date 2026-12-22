@@ -1,6 +1,11 @@
 import db from '$lib/server/db';
-import { tableEkstrakurikuler, tableEkstrakurikulerTujuan } from '$lib/server/db/schema';
-import { fail, redirect } from '@sveltejs/kit';
+import { isWaliOfKelas, ownedKelasIdSet } from '$lib/server/kelas-akses';
+import {
+	tableEkstrakurikuler,
+	tableEkstrakurikulerTujuan,
+	tableKelas
+} from '$lib/server/db/schema';
+import { fail } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { readBufferToAoA } from '$lib/utils/excel.js';
 import { cookieNames } from '$lib/utils';
@@ -73,13 +78,18 @@ export const actions = {
 
 		// Server-side permission: wali_kelas may only add for their own kelas
 		if (locals?.user && (locals.user as unknown as { type?: string }).type === 'wali_kelas') {
-			const u = locals.user as { kelasId?: number; permissions?: string[] };
-			const allowed = Number(u.kelasId);
-			const hasAccessOther = Array.isArray(u.permissions)
-				? u.permissions.includes('kelas_pindah')
-				: false;
-			if (Number.isInteger(allowed) && kelasId !== allowed && !hasAccessOther) {
-				throw redirect(303, `/forbidden?required=kelas_id`);
+			const u = locals.user as { pegawaiId?: number | null };
+
+			const owned = u.pegawaiId
+				? await db.query.tableKelas.findFirst({
+						columns: { id: true },
+						where: and(eq(tableKelas.id, kelasId), eq(tableKelas.waliKelasId, u.pegawaiId))
+					})
+				: null;
+			if (!owned) {
+				return fail(403, {
+					fail: 'Anda tidak memiliki izin untuk menambah ekstrakurikuler di kelas ini.'
+				});
 			}
 		}
 
@@ -126,15 +136,9 @@ export const actions = {
 		}
 
 		// Server-side permission: wali_kelas may only update for their own kelas
-		if (locals?.user && (locals.user as unknown as { type?: string }).type === 'wali_kelas') {
-			const u = locals.user as { kelasId?: number; permissions?: string[] };
-			const allowed = Number(u.kelasId);
-			const hasAccessOther = Array.isArray(u.permissions)
-				? u.permissions.includes('kelas_pindah')
-				: false;
-			if (Number.isInteger(allowed) && kelasId !== allowed && !hasAccessOther) {
-				throw redirect(303, `/forbidden?required=kelas_id`);
-			}
+		const updateUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
+		if (updateUser?.type === 'wali_kelas' && !(await isWaliOfKelas(updateUser, kelasId))) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengubah di kelas ini.' });
 		}
 
 		if (!nama) {
@@ -185,20 +189,18 @@ export const actions = {
 		}
 
 		try {
-			// If caller is wali_kelas without akses_lain, ensure all target rows belong to their kelas
-			if (locals?.user && (locals.user as unknown as { type?: string }).type === 'wali_kelas') {
-				const u = locals.user as { kelasId?: number; permissions?: string[] };
-				const allowed = Number(u.kelasId);
-				const hasAccessOther = Array.isArray(u.permissions)
-					? u.permissions.includes('kelas_pindah')
-					: false;
-				if (Number.isInteger(allowed) && !hasAccessOther) {
-					const rows = await db.query.tableEkstrakurikuler.findMany({
-						columns: { id: true, kelasId: true },
-						where: inArray(tableEkstrakurikuler.id, ids)
+			// wali_kelas hanya boleh menghapus data di kelas yang dia wali
+			const deleteUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
+			if (deleteUser?.type === 'wali_kelas') {
+				const ownedIds = await ownedKelasIdSet(deleteUser);
+				const rows = await db.query.tableEkstrakurikuler.findMany({
+					columns: { id: true, kelasId: true },
+					where: inArray(tableEkstrakurikuler.id, ids)
+				});
+				if (rows.some((r) => !ownedIds.has(r.kelasId))) {
+					return fail(403, {
+						fail: 'Anda tidak memiliki izin untuk menghapus di kelas ini.'
 					});
-					const other = rows.some((r) => r.kelasId !== allowed);
-					if (other) throw redirect(303, `/forbidden?required=kelas_id`);
 				}
 			}
 			await db.delete(tableEkstrakurikuler).where(inArray(tableEkstrakurikuler.id, ids));
@@ -219,15 +221,9 @@ export const actions = {
 		}
 
 		// Server-side permission: wali_kelas may only import for their own kelas
-		if (locals?.user && (locals.user as unknown as { type?: string }).type === 'wali_kelas') {
-			const u = locals.user as { kelasId?: number; permissions?: string[] };
-			const allowed = Number(u.kelasId);
-			const hasAccessOther = Array.isArray(u.permissions)
-				? u.permissions.includes('kelas_pindah')
-				: false;
-			if (Number.isInteger(allowed) && kelasId !== allowed && !hasAccessOther) {
-				throw redirect(303, `/forbidden?required=kelas_id`);
-			}
+		const importUser = locals.user as { type?: string; pegawaiId?: number | null } | null;
+		if (importUser?.type === 'wali_kelas' && !(await isWaliOfKelas(importUser, kelasId))) {
+			return fail(403, { fail: 'Anda tidak memiliki izin untuk mengimpor di kelas ini.' });
 		}
 
 		const MAX_IMPORT_FILE_SIZE = 2 * 1024 * 1024; // 2MB

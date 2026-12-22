@@ -8,14 +8,19 @@ import {
 	tableAsesmenSumatifTujuan,
 	tableEkstrakurikuler,
 	tableMurid,
-	tableMuridEkstrakurikuler
+	tableMuridEkstrakurikuler,
+	tablePegawai
 } from '$lib/server/db/schema';
+import { parseRaporPeriode } from '$lib/rapor-params';
 import {
-	jenisMapel,
 	agamaMapelNames,
 	agamaParentName,
+	agamaMapelOptions,
+	pksMapelOptions,
 	type DimensiProfilLulusanKey
 } from '$lib/statics';
+import { jenisMapelLabel } from '$lib/jenis-mapel';
+import { muridAgamaKey } from '$lib/server/mapel-picker';
 import {
 	buildKokurikulerNarrative,
 	DEFAULT_KOKURIKULER_MESSAGE,
@@ -29,114 +34,57 @@ import {
 	type EkstrakurikulerNilaiKategori
 } from '$lib/ekstrakurikuler';
 import { buildCapaianKompetensi, type TujuanScoreEntry } from '$lib/rapor-modes';
+import {
+	requireInteger,
+	optionalInteger,
+	composeAlamat,
+	formatTanggal,
+	fallbackTempat,
+	getLogoSrc as getBgLogoSrc
+} from '$lib/server/pdf/preview-utils';
+import { computeRaporAttendance } from '$lib/server/pdf/attendance-utils';
+import { waliKelasTtdUserId as resolveWaliKelasTtdUserId } from '$lib/server/tanda-tangan-guru';
 
 const LOCALE_ID = 'id-ID';
 
 const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
 
-const AGAMA_VARIANT_MAP: Record<string, string> = {
-	islam: 'Pendidikan Agama Islam dan Budi Pekerti',
-	kristen: 'Pendidikan Agama Kristen dan Budi Pekerti',
-	protestan: 'Pendidikan Agama Kristen dan Budi Pekerti',
-	katolik: 'Pendidikan Agama Katolik dan Budi Pekerti',
-	katholik: 'Pendidikan Agama Katolik dan Budi Pekerti',
-	hindu: 'Pendidikan Agama Hindu dan Budi Pekerti',
-	budha: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	buddha: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	buddhist: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	khonghucu: 'Pendidikan Agama Khonghucu dan Budi Pekerti',
-	'khong hu cu': 'Pendidikan Agama Khonghucu dan Budi Pekerti',
-	konghucu: 'Pendidikan Agama Khonghucu dan Budi Pekerti'
-};
-
 const PKS_BASE_SUBJECT = 'Pendalaman Kitab Suci';
-
-// Map dari agama ke nama PKS yang disimpan di database (tanpa "Agama")
-const PKS_VARIANT_DB_MAP: Record<string, string> = {
-	islam: 'Pendalaman Kitab Suci Islam',
-	kristen: 'Pendalaman Kitab Suci Kristen',
-	protestan: 'Pendalaman Kitab Suci Kristen',
-	katolik: 'Pendalaman Kitab Suci Katolik',
-	katholik: 'Pendalaman Kitab Suci Katolik',
-	hindu: 'Pendalaman Kitab Suci Hindu',
-	budha: 'Pendalaman Kitab Suci Buddha',
-	buddha: 'Pendalaman Kitab Suci Buddha',
-	buddhist: 'Pendalaman Kitab Suci Buddha',
-	khonghucu: 'Pendalaman Kitab Suci Khonghucu',
-	'khong hu cu': 'Pendalaman Kitab Suci Khonghucu',
-	konghucu: 'Pendalaman Kitab Suci Khonghucu'
-};
-
-// Map dari agama ke nama PKS untuk ditampilkan di rapor (dengan "Agama")
-const PKS_VARIANT_DISPLAY_MAP: Record<string, string> = {
-	islam: 'Pendalaman Kitab Suci Agama Islam',
-	kristen: 'Pendalaman Kitab Suci Agama Kristen',
-	protestan: 'Pendalaman Kitab Suci Agama Kristen',
-	katolik: 'Pendalaman Kitab Suci Agama Katolik',
-	katholik: 'Pendalaman Kitab Suci Agama Katolik',
-	hindu: 'Pendalaman Kitab Suci Agama Hindu',
-	budha: 'Pendalaman Kitab Suci Agama Buddha',
-	buddha: 'Pendalaman Kitab Suci Agama Buddha',
-	buddhist: 'Pendalaman Kitab Suci Agama Buddha',
-	khonghucu: 'Pendalaman Kitab Suci Agama Khonghucu',
-	'khong hu cu': 'Pendalaman Kitab Suci Agama Khonghucu',
-	konghucu: 'Pendalaman Kitab Suci Agama Khonghucu'
-};
 
 function normalizeText(value: string | null | undefined) {
 	return value?.trim().toLowerCase() ?? '';
 }
 
+function keyAgama(agama: string | null | undefined) {
+	return muridAgamaKey(agama);
+}
+
+function optionByName(key: string | null, options: ReadonlyArray<{ key: string; name: string }>) {
+	return key ? (options.find((o) => o.key === key)?.name ?? null) : null;
+}
+
 function resolveAgamaVariantName(agama: string | null | undefined) {
-	const normalized = normalizeText(agama);
-	return AGAMA_VARIANT_MAP[normalized] ?? null;
+	return optionByName(keyAgama(agama), agamaMapelOptions);
 }
 
 // Resolve PKS variant name as stored in database (without "Agama")
 function resolvePksVariantDbName(agama: string | null | undefined) {
-	const normalized = normalizeText(agama);
-	return PKS_VARIANT_DB_MAP[normalized] ?? null;
+	return optionByName(keyAgama(agama), pksMapelOptions);
 }
 
 // Resolve PKS variant name for display in rapor (with "Agama")
 function resolvePksVariantDisplayName(agama: string | null | undefined) {
-	const normalized = normalizeText(agama);
-	return PKS_VARIANT_DISPLAY_MAP[normalized] ?? null;
+	const key = keyAgama(agama);
+	if (!key) return null;
+	const option = pksMapelOptions.find((o) => o.key === key);
+	if (!option) return null;
+	return `Pendalaman Kitab Suci Agama ${option.label}`;
 }
 
 export type RaporContext = {
 	locals: App.Locals;
 	url: URL;
 };
-
-function requireInteger(paramName: string, value: string | null): number {
-	if (!value) {
-		throw error(400, `Parameter ${paramName} wajib diisi.`);
-	}
-	const parsed = Number(value);
-	if (!Number.isInteger(parsed)) {
-		throw error(400, `Parameter ${paramName} tidak valid.`);
-	}
-	return parsed;
-}
-
-function optionalInteger(paramName: string, value: string | null): number | null {
-	if (!value) return null;
-	const parsed = Number(value);
-	if (!Number.isInteger(parsed)) {
-		throw error(400, `Parameter ${paramName} tidak valid.`);
-	}
-	return parsed;
-}
-
-function composeAlamat(sekolah: NonNullable<App.Locals['sekolah']>): string {
-	const alamat = sekolah.alamat;
-	if (!alamat) return '';
-	const parts = [alamat.jalan, alamat.desa, alamat.kecamatan, alamat.kabupaten, alamat.provinsi]
-		.map((part) => (part ?? '').trim())
-		.filter(Boolean);
-	return parts.join(', ');
-}
 
 function formatNilai(value: number | null | undefined): string {
 	if (value === null || value === undefined) return '—';
@@ -146,32 +94,6 @@ function formatNilai(value: number | null | undefined): string {
 		maximumFractionDigits: 0,
 		minimumFractionDigits: 0
 	}).format(rounded);
-}
-
-function formatTanggal(value: string | null | undefined): string {
-	if (!value) return '';
-	const parsed = new Date(value);
-	if (Number.isNaN(parsed.getTime())) return '';
-	return new Intl.DateTimeFormat(LOCALE_ID, {
-		day: 'numeric',
-		month: 'long',
-		year: 'numeric'
-	}).format(parsed);
-}
-
-function fallbackTempat(sekolah: NonNullable<App.Locals['sekolah']>): string {
-	const explicit = sekolah.lokasiTandaTangan?.trim();
-	if (explicit) return explicit;
-	const alamat = sekolah.alamat;
-	if (!alamat) return '';
-	return alamat.kabupaten || alamat.kecamatan || alamat.desa || '';
-}
-
-function buildLogoUrl(sekolah: NonNullable<App.Locals['sekolah']>): string | null {
-	if (!sekolah.id) return null;
-	const updatedAt = sekolah.updatedAt ? Date.parse(sekolah.updatedAt) : NaN;
-	const suffix = Number.isFinite(updatedAt) ? `?v=${updatedAt}` : '';
-	return `/sekolah/logo/${sekolah.id}${suffix}`;
 }
 
 export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
@@ -192,14 +114,24 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		with: {
 			kelas: {
 				with: {
-					waliKelas: true,
+					waliKelas: {
+						columns: {
+							id: true,
+							nama: true,
+							nip: true
+						}
+					},
 					tahunAjaran: true,
 					semester: true
 				}
 			},
 			semester: true,
-			kehadiran: true,
-			catatanWali: true
+			catatanWali: true,
+			keputusan: {
+				columns: {
+					naik: true
+				}
+			}
 		}
 	});
 
@@ -216,6 +148,10 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		fullTPParam === 'desc' || fullTPParam === 'full-desc' ? 'full-desc' : 'compact';
 
 	// read optional intrakurikuler criteria overrides from query params
+	// read optional rapor periode (rts = rapor tengah semester, ras = rapor akhir semester)
+	const raporPeriode = parseRaporPeriode(url.searchParams.get('rapor_periode'));
+	const isRTS = raporPeriode === 'rts';
+
 	const kritCukupParam = url.searchParams.get('krit_cukup');
 	const kritBaikParam = url.searchParams.get('krit_baik');
 	const kritCukup = kritCukupParam ? Number(kritCukupParam) : undefined;
@@ -303,9 +239,12 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 	const muridNama = muridNamaTrimmed.length > 0 ? muridNamaTrimmed : murid.nama;
 
 	const mapelJenisOrder: Record<string, number> = {
-		wajib: 0,
-		pilihan: 1,
-		mulok: 2
+		belum_dipetakan: 0,
+		wajib: 1,
+		pilihan: 2,
+		kejuruan: 3,
+		pemberdayaan: 4,
+		mulok: 5
 	};
 
 	const normalizeSubjectName = (value: string) => value.trim().toLocaleLowerCase(LOCALE_ID);
@@ -323,7 +262,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		resolvePksVariantDisplayName(murid.agama) ?? PKS_BASE_SUBJECT;
 
 	function isAgamaSubject(name: string): boolean {
-		return normalizeText(name).startsWith('pendidikan agama');
+		// Mencakup varian "Pendidikan Kepercayaan terhadap Tuhan YME dan Budi Pekerti".
+		return /^pendidikan (agama|kepercayaan)/i.test(normalizeText(name));
 	}
 
 	function isPksSubject(name: string): boolean {
@@ -405,8 +345,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			const isAgamaCore = priority?.core === 'pendidikan agama dan budi pekerti';
 			const tujuanScores = tujuanScoresByMapel.get(mapel.id) ?? [];
 
-			// Determine display name
-			let displayName = mapel.nama;
+			// Determine display name (nama lokal menang bila diisi)
+			let displayName = mapel.namaLokal || mapel.nama;
 
 			// Handle PAPB: if parent, show variant name; if variant, show as is
 			if (isAgamaCore && normalizedName === agamaParentNameNormalized) {
@@ -424,8 +364,10 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 				priority,
 				normalizedName,
 				displayName,
-				kelompok: jenisMapel[mapel.jenis] ?? null,
-				nilaiAkhir: formatNilai(item.nilaiAkhir ?? null),
+				kelompok: jenisMapelLabel(mapel.jenis, {
+					jenjangVariant: sekolah.jenjangVariant
+				}),
+				nilaiAkhir: formatNilai(isRTS ? (item.nilaiAkhirRts ?? null) : (item.nilaiAkhir ?? null)),
 				deskripsi: buildCapaianKompetensi(
 					muridNama,
 					tujuanScores,
@@ -437,6 +379,11 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			};
 		})
 		.sort((a, b) => {
+			// Urutan manual mapel (kolom `urutan`) menang; sisanya pakai urutan lama
+			// (jenis → prioritas wajib → nama). Template tetap mengelompokkan per jenis.
+			const urutanA = a.mapel.urutan ?? Number.POSITIVE_INFINITY;
+			const urutanB = b.mapel.urutan ?? Number.POSITIVE_INFINITY;
+			if (urutanA !== urutanB) return urutanA - urutanB;
 			const orderA = mapelJenisOrder[a.mapel.jenis] ?? Number.POSITIVE_INFINITY;
 			const orderB = mapelJenisOrder[b.mapel.jenis] ?? Number.POSITIVE_INFINITY;
 			if (orderA !== orderB) return orderA - orderB;
@@ -464,7 +411,8 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 			mataPelajaran: entry.displayName,
 			nilaiAkhir: entry.nilaiAkhir,
 			deskripsi: entry.deskripsi,
-			jenis: entry.mapel.jenis as 'wajib' | 'pilihan' | 'mulok' | 'kejuruan'
+			jenis: entry.mapel.jenis as
+				'belum_dipetakan' | 'wajib' | 'pilihan' | 'mulok' | 'kejuruan' | 'pemberdayaan'
 		}));
 
 	const ekstrakurikulerGrouped = new Map<
@@ -572,13 +520,36 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	const ttdTanggal = formatTanggal(murid.semester?.tanggalBagiRaport);
 
+	const showBgLogo = url.searchParams.get('bg_logo') === '1';
+	const bgLogoSrc = showBgLogo ? await getBgLogoSrc(sekolah.id) : null;
+
+	const waliKelasPegawai =
+		murid.kelas?.waliKelas ??
+		(murid.kelas?.waliKelasId
+			? await db.query.tablePegawai.findFirst({
+					where: eq(tablePegawai.id, murid.kelas.waliKelasId)
+				})
+			: null);
+
+	const waliKelasTtdUserId = await resolveWaliKelasTtdUserId(waliKelasPegawai?.id);
+
+	const semesterData = murid.kelas?.semester ?? murid.semester;
+	const tahunAjaranData = murid.kelas?.tahunAjaran;
+	const computedKehadiran =
+		semesterData?.id && tahunAjaranData?.id
+			? await computeRaporAttendance(sekolah.id, tahunAjaranData.id, murid.id, semesterData)
+			: { sakit: 0, izin: 0, alfa: 0 };
+
 	const raporData: RaporPrintData = {
 		sekolah: {
+			id: sekolah.id,
 			nama: sekolah.nama,
 			alamat: composeAlamat(sekolah),
-			logoUrl: buildLogoUrl(sekolah),
+			bgLogoSrc,
 			jenjangVariant: sekolah.jenjangVariant ?? null
 		},
+		showBgLogo,
+		raporPeriode,
 		murid: {
 			nama: murid.nama,
 			nis: murid.nis,
@@ -590,11 +561,18 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		},
 		periode: {
 			tahunPelajaran: murid.kelas?.tahunAjaran?.nama ?? murid.semester?.nama ?? '',
-			semester: murid.semester?.nama ?? murid.semester?.tipe ?? ''
+			semester: murid.semester?.tipe
+				? murid.semester.tipe.charAt(0).toUpperCase() + murid.semester.tipe.slice(1)
+				: (murid.semester?.nama ?? '')
 		},
 		waliKelas: {
-			nama: murid.kelas?.waliKelas?.nama ?? '',
-			nip: murid.kelas?.waliKelas?.nip ?? null
+			nama: waliKelasPegawai?.nama ?? '',
+			nip: waliKelasPegawai?.nip ?? null,
+			ttdUserId: waliKelasTtdUserId,
+			ttdFallbackSekolahId:
+				waliKelasPegawai?.id && waliKelasPegawai.id === sekolah.kepalaSekolah?.id
+					? sekolah.id
+					: null
 		},
 		kepalaSekolah: {
 			nama: sekolah.kepalaSekolah?.nama ?? '',
@@ -606,12 +584,13 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 		hasKokurikuler,
 		ekstrakurikuler,
 		ketidakhadiran: {
-			sakit: murid.kehadiran?.sakit ?? 0,
-			izin: murid.kehadiran?.izin ?? 0,
-			tanpaKeterangan: murid.kehadiran?.alfa ?? 0
+			sakit: computedKehadiran.sakit,
+			izin: computedKehadiran.izin,
+			tanpaKeterangan: computedKehadiran.alfa
 		},
 		catatanWali: murid.catatanWali?.catatan?.trim() ?? '',
 		tanggapanOrangTua: '',
+		naik: murid.keputusan?.naik ?? true,
 		ttd: {
 			tempat: fallbackTempat(sekolah),
 			tanggal: ttdTanggal
@@ -623,7 +602,7 @@ export async function getRaporPreviewPayload({ locals, url }: RaporContext) {
 
 	return {
 		meta: {
-			title: `Rapor - ${murid.nama}`
+			title: isRTS ? `Rapor Tengah Semester - ${murid.nama}` : `Rapor - ${murid.nama}`
 		},
 		raporData
 	};

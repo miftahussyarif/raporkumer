@@ -19,6 +19,65 @@ function hashPassword(password, salt) {
 	return { hash: derived.toString('hex'), salt: resolvedSalt };
 }
 
+// Wali kelas defaults: 16 menu tanpa sekolah/akademik/kelas/buku-tamu.
+// Keep in sync dengan `defaultPermissionsByType['wali_kelas']` di src/routes/pengguna/permissions.ts.
+const WALI_KELAS_DEFAULT_PERMISSIONS = [
+	'informasi_umum_murid',
+	'mata_pelajaran_intrakurikuler',
+	'mata_pelajaran_kokurikuler',
+	'mata_pelajaran_ekstrakurikuler',
+	'mata_pelajaran_keasramaan',
+	'input_nilai_asesmen_formatif',
+	'input_nilai_asesmen_sumatif',
+	'input_nilai_asesmen_kokurikuler',
+	'input_nilai_nilai_ekstrakurikuler',
+	'input_nilai_asesmen_keasramaan',
+	'administrasi_absen',
+	'administrasi_jurnal_mengajar',
+	'administrasi_catatan_wali_kelas',
+	'administrasi_rekap_nilai',
+	'administrasi_keputusan',
+	'cetak_dokumen'
+];
+
+// Compact username from a name, e.g. "Agus Wira, S.Pd." -> "aguswira".
+// Tokens containing a period are treated as titles/abbreviations and dropped.
+// Keep in sync dengan slugifyUsername() di src/lib/server/usernames.ts.
+function slugifyUsername(nama) {
+	const tokens = String(nama || '')
+		.toLowerCase()
+		.split(/[\s,]+/);
+	const words = tokens.filter((t) => t && !t.includes('.'));
+	const slug = words.join('').replace(/[^a-z0-9]/g, '');
+	if (slug) return slug;
+	return (
+		String(nama || '')
+			.toLowerCase()
+			.replace(/[^a-z0-9]/g, '') || 'user'
+	);
+}
+
+async function resolveUniqueUsername(client, nama) {
+	const base = slugifyUsername(nama);
+	let candidate = base;
+	let n = 2;
+	while (true) {
+		const hit = await client.execute({
+			sql: 'SELECT id FROM auth_user WHERE username_normalized = ? LIMIT 1',
+			args: [candidate]
+		});
+		if (!(hit.rows && hit.rows.length)) return candidate;
+		candidate = `${base}${n}`;
+		n += 1;
+	}
+}
+
+async function hasAuthUserColumn(name) {
+	const res = await client.execute('PRAGMA table_info(auth_user)');
+	const cols = res.rows || [];
+	return cols.some((c) => c.name === name);
+}
+
 async function main() {
 	console.info(`[seed-wali] Target DB: ${dbUrl}`);
 
@@ -45,7 +104,8 @@ async function main() {
 		const nama = (r.pegawai_nama || '').trim();
 		if (!nama) continue;
 
-		const usernameNormalized = nama.toLowerCase();
+		const username = await resolveUniqueUsername(client, nama);
+		const usernameNormalized = username.toLowerCase();
 
 		// Check if a user already exists for this pegawai or normalized username
 		const exists = await client.execute({
@@ -65,23 +125,45 @@ async function main() {
 		const { hash, salt } = hashPassword(password);
 		const timestamp = nowIso();
 
-		await client.execute({
-			sql: `INSERT INTO auth_user (username, username_normalized, password_hash, password_salt, password_updated_at, permissions, type, pegawai_id, kelas_id, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			args: [
-				nama,
-				usernameNormalized,
-				hash,
-				salt,
-				timestamp,
-				'[]',
-				'wali_kelas',
-				waliId,
-				kelasId,
-				timestamp,
-				timestamp
-			]
-		});
+		// Only set must_change_password when the column exists: on an older DB
+		// that has not been migrated yet (no server request has run the ALTER
+		// TABLE) the column is missing and including it would break the INSERT.
+		const canFlagPasswordChange = await hasAuthUserColumn('must_change_password');
+		const columns = [
+			'username',
+			'username_normalized',
+			'password_hash',
+			'password_salt',
+			'password_updated_at',
+			'permissions',
+			'type',
+			'pegawai_id',
+			'kelas_id',
+			'created_at',
+			'updated_at'
+		];
+		const placeholders = columns.map(() => '?');
+		const args = [
+			username,
+			usernameNormalized,
+			hash,
+			salt,
+			timestamp,
+			JSON.stringify(WALI_KELAS_DEFAULT_PERMISSIONS),
+			'wali_kelas',
+			waliId,
+			kelasId,
+			timestamp,
+			timestamp
+		];
+		if (canFlagPasswordChange) {
+			columns.push('must_change_password');
+			placeholders.push('?');
+			args.push(1);
+		}
+		const insertSql = `INSERT INTO auth_user (${columns.join(', ')}) VALUES (${placeholders.join(', ')})`;
+
+		await client.execute({ sql: insertSql, args });
 
 		created.push({ nama, kelasId, waliId, password });
 		console.info(

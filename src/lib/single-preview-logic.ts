@@ -1,6 +1,11 @@
 // Single Murid Preview Logic - Encapsulated & Testable
 
-import { createPreviewURLSearchParams, type TPMode, type RaporCriteria } from '$lib/rapor-params';
+import {
+	createPreviewURLSearchParams,
+	type TPMode,
+	type RaporCriteria,
+	type RaporPeriode
+} from '$lib/rapor-params';
 import type { PreviewPayload } from '$lib/preview-types';
 
 export type MuridData = {
@@ -10,7 +15,8 @@ export type MuridData = {
 	nisn?: string | null;
 };
 
-export type DocumentType = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'keasramaan';
+export type DocumentType =
+	'cover' | 'biodata' | 'rapor' | 'piagam' | 'keasramaan' | 'jurnal-mengajar';
 
 export type { PreviewPayload } from '$lib/preview-types';
 
@@ -29,6 +35,7 @@ export type SinglePreviewRequest = {
 	kelasId?: number;
 	tpMode: TPMode;
 	criteria: RaporCriteria;
+	raporPeriode?: RaporPeriode;
 	signal?: AbortSignal;
 };
 
@@ -37,7 +44,8 @@ const DOCUMENT_PATHS: Record<DocumentType, string> = {
 	biodata: '/cetak/biodata',
 	rapor: '/cetak/rapor',
 	piagam: '/cetak/piagam',
-	keasramaan: '/cetak/keasramaan'
+	keasramaan: '/cetak/keasramaan',
+	'jurnal-mengajar': '/cetak/jurnal-mengajar'
 };
 
 const DOCUMENT_LABELS: Record<DocumentType, string> = {
@@ -45,7 +53,8 @@ const DOCUMENT_LABELS: Record<DocumentType, string> = {
 	biodata: 'Biodata',
 	rapor: 'Rapor',
 	piagam: 'Piagam',
-	keasramaan: 'Rapor Keasramaan'
+	keasramaan: 'Rapor Keasramaan',
+	'jurnal-mengajar': 'Jurnal Mengajar'
 };
 
 export async function loadSinglePreview(
@@ -58,7 +67,8 @@ export async function loadSinglePreview(
 		muridId: request.murid.id,
 		kelasId: request.kelasId,
 		tpMode: request.tpMode,
-		criteria: request.criteria
+		criteria: request.criteria,
+		raporPeriode: request.raporPeriode
 	});
 
 	const response = await fetch(`${path}.json?${params.toString()}`, {
@@ -97,7 +107,8 @@ export function isPreviewableDocument(value: DocumentType | ''): value is Docume
 		value === 'biodata' ||
 		value === 'rapor' ||
 		value === 'piagam' ||
-		value === 'keasramaan'
+		value === 'keasramaan' ||
+		value === 'jurnal-mengajar'
 	);
 }
 

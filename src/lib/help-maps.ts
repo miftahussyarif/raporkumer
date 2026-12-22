@@ -10,7 +10,7 @@ export const helpMaps: HelpMapEntry[] = [
 	{ matcher: '/sekolah', file: 'sekolah' },
 	{ matcher: '/sekolah/form', file: 'sekolah-form' },
 	{ matcher: '/sekolah/tahun-ajaran', file: 'tahun-ajaran' },
-	{ matcher: '/rapor', file: 'rapor' },
+	{ matcher: '/akademik', file: 'rapor' },
 	{ matcher: '/murid', file: 'murid' },
 	{ matcher: '/intrakurikuler', file: 'intrakurikuler' },
 	{ matcher: /^\/intrakurikuler\/\d+\/tp-rl$/, file: 'tp-rl' },
@@ -27,18 +27,24 @@ export const helpMaps: HelpMapEntry[] = [
 	{ matcher: '/asesmen-sumatif/formulir-asesmen', file: 'form-sumatif' },
 	{ matcher: '/nilai-akhir', file: 'nilai-akhir' },
 	{ matcher: '/nilai-akhir/daftar-nilai', file: 'daftar-nilai' },
-	{ matcher: '/absen', file: 'absen' },
+	{ matcher: '/presensi-murid', file: 'absen' },
 	{ matcher: '/nilai-ekstrakurikuler/form-asesmen', file: 'form-ekstra' },
 	{ matcher: '/nilai-ekstrakurikuler', file: 'nilai-ekstra' },
 	{ matcher: '/catatan-wali-kelas', file: 'catatan-wali' },
 	{ matcher: '/pengaturan', file: 'pengaturan' },
 	{ matcher: '/pengguna', file: 'pengguna' },
+	{ matcher: '/pengguna/form', file: 'pengguna-form' },
+	{ matcher: /^\/pengguna\/form\/\d+$/, file: 'pengguna-form' },
 	{ matcher: '/keasramaan', file: 'keasramaan' },
 	{ matcher: '/asesmen-keasramaan', file: 'asesmen-keasramaan' },
 	{ matcher: '/asesmen-keasramaan/form-asesmen', file: 'form-keasramaan' },
 	{ matcher: '/keasramaan/mata-evaluasi', file: 'matev-keasramaan' },
 	{ matcher: '/keasramaan/tp', file: 'tp-keasramaan' },
-	{ matcher: '/cetak', file: 'cetak' }
+	{ matcher: '/cetak', file: 'cetak' },
+	{ matcher: '/akademik/jadwal-pelajaran', file: 'jadwal-pelajaran' },
+	{ matcher: '/jurnal-mengajar', file: 'jurnal-mengajar' },
+	{ matcher: '/pengaturan/profil', file: 'profil' },
+	{ matcher: '/keputusan', file: 'absen' }
 ];
 
 /**

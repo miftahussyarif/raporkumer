@@ -1,37 +1,74 @@
-import { env } from '$env/dynamic/private';
 import { error, json } from '@sveltejs/kit';
-import { copyFile, mkdir, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, stat, writeFile, unlink, rename } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { reloadDbClient } from '$lib/server/db';
+import { closeDbClient, reloadDbClient } from '$lib/server/db';
+import db from '$lib/server/db';
+import {
+	withDatabaseMaintenance,
+	blockDatabaseAfterRecoveryFailure
+} from '$lib/server/db/maintenance';
+import { randomUUID } from 'node:crypto';
+import { resolveDatabasePath } from '$lib/server/db-url';
+import { runStartupEnsures, resetStartupEnsures } from '$lib/server/db/ensure-bootstrap';
 import { execFile } from 'node:child_process';
 import { cookieNames } from '$lib/utils';
 import { resolveSession } from '$lib/server/auth';
 import { createClient } from '@libsql/client';
 
-const DEFAULT_DB_URL = 'file:./data/database.sqlite3';
-
-function resolveDatabasePath(url: string) {
-	if (url.startsWith('file:')) {
-		const cleaned = url.replace(/^file:/, '');
-		return resolve(process.cwd(), cleaned);
+async function removeSqliteCompanions(dbPath: string) {
+	for (const ext of ['-wal', '-shm']) {
+		await unlink(dbPath + ext).catch((cause: NodeJS.ErrnoException) => {
+			if (cause.code !== 'ENOENT') throw cause;
+		});
 	}
-
-	throw error(500, 'Database URL tidak didukung untuk import');
 }
 
-async function checkpointWAL(dbUrl: string) {
-	try {
-		const client = createClient({ url: dbUrl });
-		// Force checkpoint to flush all WAL changes to main database file before backup
-		await client.execute({ sql: 'PRAGMA wal_checkpoint(FULL)' });
-		if (typeof client.close === 'function') await client.close();
-	} catch (err) {
-		console.warn('[import] WAL checkpoint warning:', err);
-		// Continue with backup even if checkpoint fails
+function assertCheckpoint(result: { rows: ArrayLike<{ [key: string]: unknown }> }) {
+	if (!result.rows.length || Number(result.rows[0].busy) !== 0) {
+		throw new Error('Database checkpoint is busy; import aborted');
 	}
+}
+
+async function checkpointDatabase(dbPath: string) {
+	const client = createClient({ url: `file:${dbPath}` });
+	try {
+		assertCheckpoint(await client.execute('PRAGMA wal_checkpoint(TRUNCATE)'));
+	} finally {
+		const close = (client as unknown as { close?: () => Promise<void> | void }).close;
+		if (typeof close === 'function') await close.call(client);
+	}
+}
+
+function runScript(script: string, options: { env?: NodeJS.ProcessEnv; maxBuffer?: number } = {}) {
+	const scriptPath = resolve(process.cwd(), 'scripts', script);
+	console.info('[database-import] running', script);
+	return new Promise<void>((resolvePromise, rejectPromise) => {
+		const child = execFile(
+			process.execPath,
+			[scriptPath],
+			{
+				windowsHide: true,
+				env: options.env,
+				maxBuffer: options.maxBuffer ?? 10 * 1024 * 1024
+			},
+			(err, stdout, stderr) => {
+				if (stdout && String(stdout).trim())
+					console.info('[' + script + ' stdout]', String(stdout).trim());
+				if (stderr && String(stderr).trim())
+					console.warn('[' + script + ' stderr]', String(stderr).trim());
+				if (err) return rejectPromise(err);
+				resolvePromise();
+			}
+		);
+		child.on('error', (e) => rejectPromise(e));
+	});
 }
 
 export async function POST({ request, cookies }) {
+	// PM2 workers do not share the in-process connection or maintenance gate.
+	if (process.env.NODE_APP_INSTANCE !== undefined) {
+		throw error(503, 'Hentikan PM2 dan jalankan satu proses aplikasi untuk mengimpor database.');
+	}
 	const formData = await request.formData();
 	const file = formData.get('database');
 	console.log('[database-import] menerima permintaan import');
@@ -49,7 +86,11 @@ export async function POST({ request, cookies }) {
 		console.warn('[database-import] gagal memverifikasi sesi sebelum import', e);
 		return null;
 	});
-	if (!resolved || !resolved.user || resolved.user.type !== 'admin') {
+	if (
+		!resolved ||
+		!resolved.user ||
+		(resolved.user.type !== 'admin' && resolved.user.type !== 'kepala_sekolah')
+	) {
 		console.warn('[database-import] user tidak memiliki izin admin');
 		throw error(403, 'Akses ditolak');
 	}
@@ -66,114 +107,159 @@ export async function POST({ request, cookies }) {
 
 	console.log('[database-import] ukuran berkas', file.size, 'byte');
 
-	const dbUrl = env.DB_URL ?? DEFAULT_DB_URL;
-	const dbPath = resolveDatabasePath(dbUrl);
+	const dbPath = resolveDatabasePath();
 	const dbDir = dirname(dbPath);
-	const uploadedBuffer = Buffer.from(await file.arrayBuffer());
 
 	await mkdir(dbDir, { recursive: true });
 
-	const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-	const backupPath = join(dbDir, `database-backup-before-import-${timestamp}.sqlite3`);
+	// Read uploaded file into buffer
+	const uploadedBuffer = Buffer.from(await file.arrayBuffer());
 
-	// Checkpoint WAL before backup to ensure all changes are in main database file
-	await checkpointWAL(dbUrl);
-
-	try {
-		await copyFile(dbPath, backupPath);
-	} catch (cause) {
-		const errorCode = (cause as NodeJS.ErrnoException | undefined)?.code;
-		if (errorCode && errorCode !== 'ENOENT') {
-			console.error('[database-import] gagal membuat backup database sebelum import', cause);
-			throw error(500, 'Gagal membuat backup database sebelum import');
-		}
+	// Verify buffer length matches expected file size
+	if (uploadedBuffer.length !== file.size) {
+		console.error(
+			'[database-import] ukuran buffer tidak sesuai:',
+			uploadedBuffer.length,
+			'(expected:',
+			file.size,
+			')'
+		);
+		throw error(500, 'Berkas database tidak lengkap');
 	}
 
+	if (uploadedBuffer.length < 100) {
+		console.error('[database-import] buffer terlalu kecil, bukan database SQLite yang valid');
+		throw error(500, 'Berkas database tidak valid');
+	}
+
+	// Write to a temp file first, then atomically replace the target.
+	// This prevents partial writes if the server crashes mid-import.
+	const tempPath = join(dbDir, `database-import-temp-${randomUUID()}.sqlite3`);
 	try {
-		await writeFile(dbPath, uploadedBuffer);
-	} catch (cause) {
-		console.error('[database-import] gagal menulis berkas database', cause);
+		await writeFile(tempPath, uploadedBuffer);
+		const writtenStat = await stat(tempPath);
+		if (writtenStat.size !== uploadedBuffer.length) {
+			throw error(500, 'Gagal menulis berkas database: ukuran tidak sesuai');
+		}
+	} catch {
+		await unlink(tempPath).catch(() => {});
 		throw error(500, 'Gagal menyimpan berkas database');
 	}
 
+	// Bring the candidate up to date before touching the live database. A valid
+	// SQLite header alone is not enough: migration failures must never replace
+	// a database that is currently working.
 	try {
-		await stat(dbPath);
-	} catch (cause) {
-		console.error('[database-import] database hasil import tidak ditemukan', cause);
-		throw error(500, 'Import database gagal, berkas tidak ditemukan setelah penulisan');
-	}
-
-	console.log('[database-import] import selesai. Backup disimpan di', backupPath);
-
-	// After writing the new DB file, reload the server's DB client so the running
-	// process uses the newly-imported file instead of any previously-opened handle.
-	try {
-		await reloadDbClient();
-		console.info('[database-import] reloaded server DB client to use imported file');
-	} catch (e) {
-		console.warn('[database-import] failed to reload DB client (non-fatal):', e);
-	}
-
-	// After an import we require the client to re-authenticate. Clear any
-	// existing auth session cookie so the user is logged out and must sign in
-	// against the newly-imported database. The client will be informed via the
-	// JSON response (logout: true) and should redirect to the login page.
-	try {
-		const secure = process.env.NODE_ENV === 'production';
-		// Expire the session cookie immediately.
-		cookies.set(cookieNames.AUTH_SESSION, '', {
-			path: '/',
-			httpOnly: true,
-			sameSite: 'lax',
-			secure,
-			expires: new Date(0)
-		});
-		console.info('[database-import] cleared auth session cookie to require re-login after import');
-	} catch (e) {
-		console.warn('[database-import] failed to clear auth session cookie (non-fatal):', e);
-	}
-
-	// attempt to normalize indexes automatically after import so older DB dumps
-	// don't leave behind incompatible index names that later cause insert failures.
-	(async () => {
-		try {
-			// Run the full migrate-installed-db wrapper so the imported DB is normalized,
-			// ensured for missing columns, and any necessary drizzle migrations are applied.
-			const script = resolve(process.cwd(), 'scripts', 'migrate-installed-db.mjs');
-			console.info('[database-import] running migrate-installed-db script:', script);
-			await new Promise((resolvePromise, rejectPromise) => {
-				const child = execFile(
-					process.execPath,
-					[script],
-					{ windowsHide: true },
-					(err, stdout, stderr) => {
-						if (stdout && String(stdout).trim())
-							console.info('[migrate-installed-db stdout]', String(stdout).trim());
-						if (stderr && String(stderr).trim())
-							console.warn('[migrate-installed-db stderr]', String(stderr).trim());
-						if (err) return rejectPromise(err);
-						resolvePromise(null);
-					}
-				);
-				child.on('error', (e) => rejectPromise(e));
-			});
-			console.info('[database-import] migrate-installed-db completed');
-			try {
-				await reloadDbClient();
-				console.info('[database-import] reloaded DB client after migrate-installed-db');
-			} catch (e) {
-				console.warn(
-					'[database-import] failed to reload DB client after migrate-installed-db (non-fatal):',
-					e
-				);
-			}
-		} catch (e) {
-			console.warn('[database-import] migrate-installed-db failed (non-fatal):', e);
+		for (const script of [
+			'fix-drizzle-indexes.mjs',
+			'ensure-columns.mjs',
+			'seed-default-admin.mjs',
+			'grant-admin-permissions.mjs'
+		]) {
+			await runScript(script, { env: { ...process.env, DB_URL: `file:${tempPath}` } });
 		}
-	})();
-	return json({
-		message: 'Database berhasil diimport. Silakan login ulang.',
-		logout: true,
-		loginPath: '/login'
-	});
+		await checkpointDatabase(tempPath);
+	} catch (cause) {
+		await unlink(tempPath).catch(() => {});
+		await removeSqliteCompanions(tempPath).catch((cleanupError) => {
+			console.warn('[database-import] candidate cleanup failed', cleanupError);
+		});
+		console.error('[database-import] kandidat database gagal divalidasi', cause);
+		throw error(400, 'Berkas database tidak kompatibel dengan versi aplikasi ini');
+	}
+
+	const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+	const backupPath = join(dbDir, `database-backup-before-import-${timestamp}.sqlite3`);
+	try {
+		return await withDatabaseMaintenance(async () => {
+			// Close the current DB client so no process holds a WAL lock
+			assertCheckpoint(await db.$client.execute('PRAGMA wal_checkpoint(TRUNCATE)'));
+			await closeDbClient();
+
+			// Backup current database (if exists)
+			try {
+				await copyFile(dbPath, backupPath);
+			} catch (cause) {
+				console.error('[database-import] gagal membuat backup database', cause);
+				try {
+					await reloadDbClient();
+				} catch (recoveryError) {
+					blockDatabaseAfterRecoveryFailure();
+					throw recoveryError;
+				}
+				throw error(500, 'Gagal membuat backup database');
+			}
+
+			let replaced = false;
+			// Keep replacement and activation in the same recovery boundary.
+			try {
+				await removeSqliteCompanions(dbPath);
+				await rename(tempPath, dbPath);
+				replaced = true;
+				await reloadDbClient();
+				resetStartupEnsures();
+				await runStartupEnsures();
+			} catch (cause) {
+				console.error('[database-import] gagal mengganti berkas database', cause);
+				try {
+					await closeDbClient();
+					if (replaced) {
+						await removeSqliteCompanions(dbPath);
+						await copyFile(backupPath, dbPath);
+					}
+					await reloadDbClient();
+					resetStartupEnsures();
+					await runStartupEnsures();
+				} catch (recoveryError) {
+					blockDatabaseAfterRecoveryFailure();
+					console.error(
+						'[database-import] recovery failed; backup retained at',
+						backupPath,
+						recoveryError
+					);
+					throw error(
+						503,
+						'Pemulihan database gagal. Akses dihentikan; pulihkan backup sebelum menjalankan ulang aplikasi.'
+					);
+				}
+				throw error(500, 'Gagal menyimpan berkas database');
+			} finally {
+				await unlink(tempPath).catch(() => {});
+			}
+
+			console.log('[database-import] import selesai. Backup disimpan di', backupPath);
+
+			// Clear auth session cookie so user must re-login against the imported DB
+			try {
+				const secure = process.env.NODE_ENV === 'production';
+				cookies.set(cookieNames.AUTH_SESSION, '', {
+					path: '/',
+					httpOnly: true,
+					sameSite: 'lax',
+					secure,
+					expires: new Date(0)
+				});
+				console.info('[database-import] cleared auth session cookie');
+			} catch (e) {
+				console.warn('[database-import] failed to clear auth session cookie (non-fatal):', e);
+			}
+
+			// Re-apply the startup schema ensures against the imported DB. The in-process
+			// "already ensured" cache was populated for the previous database, so without
+			// a reset the ensure-* helpers would skip the imported one. This is the
+			// safety net for production installs where drizzle-kit is not available.
+			console.info('[database-import] schema ensures re-applied');
+
+			return json({
+				message: 'Database berhasil diimport. Silakan login ulang.',
+				logout: true,
+				loginPath: '/login'
+			});
+		});
+	} finally {
+		await unlink(tempPath).catch(() => {});
+		await removeSqliteCompanions(tempPath).catch((cleanupError) => {
+			console.warn('[database-import] candidate cleanup failed', cleanupError);
+		});
+	}
 }

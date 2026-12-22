@@ -16,11 +16,29 @@ const REQUIRED_PERMISSIONS = [
 	'user_suspend',
 	'user_set_permissions',
 	'dashboard_manage',
-	'sekolah_manage',
 	'app_check_update',
-	'rapor_manage',
-	'kelas_manage',
-	'kelas_pindah'
+	'server_stop',
+	'kelas_pindah',
+	'informasi_umum_sekolah',
+	'informasi_umum_akademik',
+	'informasi_umum_kelas',
+	'informasi_umum_murid',
+	'mata_pelajaran_intrakurikuler',
+	'mata_pelajaran_kokurikuler',
+	'mata_pelajaran_ekstrakurikuler',
+	'mata_pelajaran_keasramaan',
+	'input_nilai_asesmen_formatif',
+	'input_nilai_asesmen_sumatif',
+	'input_nilai_asesmen_kokurikuler',
+	'input_nilai_nilai_ekstrakurikuler',
+	'input_nilai_asesmen_keasramaan',
+	'administrasi_absen',
+	'administrasi_jurnal_mengajar',
+	'administrasi_catatan_wali_kelas',
+	'administrasi_rekap_nilai',
+	'administrasi_keputusan',
+	'administrasi_buku_tamu',
+	'cetak_dokumen'
 ];
 
 const DEFAULT_DB_URL = 'file:./data/database.sqlite3';
@@ -44,9 +62,10 @@ async function mergePermissions(existingJson) {
 async function main() {
 	console.info('[grant-admin-perms] Target DB:', dbUrl);
 
-	// Find admin users (type = 'admin' or username_normalized = 'admin')
+	// Find admin and kepala_sekolah users (both have full administrative access;
+	// kepala_sekolah is admin-equivalent but scoped to one sekolah).
 	const rows = await client.execute({
-		sql: "SELECT id, username, username_normalized, permissions FROM auth_user WHERE type = 'admin' OR username_normalized = 'admin'"
+		sql: "SELECT id, username, username_normalized, permissions FROM auth_user WHERE type IN ('admin', 'kepala_sekolah') OR username_normalized = 'admin'"
 	});
 
 	const results = rows.rows || [];
@@ -67,7 +86,7 @@ async function main() {
 			args: [mergedJson, id]
 		});
 		console.info(
-			`[grant-admin-perms] Updated admin: ${username} (id=${id}) -> ${merged.length} permissions`
+			`[grant-admin-perms] Updated admin/kepala_sekolah: ${username} (id=${id}) -> ${merged.length} permissions`
 		);
 	}
 

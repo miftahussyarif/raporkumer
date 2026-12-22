@@ -5,6 +5,7 @@
 	import { toast } from '$lib/components/toast.svelte';
 
 	import { page } from '$app/state';
+	import { resolve } from '$app/paths';
 
 	// single permission to manage dashboard quick actions
 	let canDashboardManage = $derived.by(() => {
@@ -12,19 +13,14 @@
 		return (perms as string[]).includes('dashboard_manage');
 	});
 
-	let downloadingBackup = $state(false);
+	// Backup endpoint is admin-only server-side; mirror that so the button is not
+	// shown enabled to a non-admin who merely has dashboard_manage.
+	let canDownloadBackup = $derived.by(() => {
+		const type = page.data.user?.type;
+		return type === 'admin' || type === 'kepala_sekolah';
+	});
 
-	const handleExportInfo = () => {
-		showModal({
-			title: 'Export Dapodik',
-			body: 'Fitur belum tersedia, masih dalam tahap pengembangan.',
-			dismissible: true,
-			onPositive: {
-				label: 'Mengerti',
-				action: ({ close }) => close()
-			}
-		});
-	};
+	let downloadingBackup = $state(false);
 
 	const handleBackupDownload = async () => {
 		if (typeof window === 'undefined' || downloadingBackup) return;
@@ -39,14 +35,14 @@
 			}
 
 			const blob = await response.blob();
-			let filename = 'raporkumer-backup.sqlite3';
+			let filename = 'rapkumer-backup.sqlite3';
 			const disposition = response.headers.get('content-disposition');
 			const matched = disposition?.match(/filename="?([^";]+)"?/i);
 			if (matched?.[1]) {
 				filename = matched[1];
 			} else {
 				const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-				filename = `raporkumer-backup-${timestamp}.sqlite3`;
+				filename = `rapkumer-backup-${timestamp}.sqlite3`;
 			}
 
 			const blobUrl = URL.createObjectURL(blob);
@@ -84,26 +80,30 @@
 			Tindakan Cepat
 		</h2>
 		<div class="grid grid-cols-1 gap-2">
-			<button
-				type="button"
-				onclick={() => (canDashboardManage ? handleExportInfo() : undefined)}
+			<a
+				href={resolve('/pengaturan')}
+				onclick={(e) => {
+					if (!canDashboardManage) {
+						e.preventDefault();
+					}
+				}}
 				class="btn btn-primary w-full shadow-none"
-				disabled={!canDashboardManage}
+				class:btn-disabled={!canDashboardManage}
 				aria-disabled={!canDashboardManage}
 				title={!canDashboardManage ? 'Anda tidak memiliki izin untuk melakukan tindakan cepat' : ''}
 			>
-				<Icon name="export" />
-				Export Dapodik
-			</button>
+				<Icon name="gear" />
+				Pengaturan
+			</a>
 			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2">
 				<button
 					type="button"
-					onclick={() => (canDashboardManage ? handleBackupDownload() : undefined)}
+					onclick={() => (canDownloadBackup ? handleBackupDownload() : undefined)}
 					class="btn btn-outline btn-accent w-full shadow-none"
-					disabled={downloadingBackup || !canDashboardManage}
-					aria-disabled={!canDashboardManage}
+					disabled={downloadingBackup || !canDownloadBackup}
+					aria-disabled={!canDownloadBackup}
 					aria-busy={downloadingBackup}
-					title={!canDashboardManage
+					title={!canDownloadBackup
 						? 'Anda tidak memiliki izin untuk melakukan tindakan cepat'
 						: ''}
 				>
@@ -129,8 +129,5 @@
 				</button>
 			</div>
 		</div>
-		<p class="mt-4 text-xs text-gray-400">
-			Pastikan semua data sudah terisi lengkap sebelum melakukan export.
-		</p>
 	</div>
 </div>

@@ -4,6 +4,9 @@
 	import Icon from '$lib/components/icon.svelte';
 	import KokurikulerFormModal from '$lib/components/kokurikuler/form-modal.svelte';
 	import KokurikulerDeleteModal from '$lib/components/kokurikuler/delete-modal.svelte';
+	import ImportKokurikulerDialog from '$lib/components/kokurikuler/import-kokurikuler-dialog.svelte';
+	import { showModal } from '$lib/components/global-modal.svelte';
+	import { toast } from '$lib/components/toast.svelte';
 	import {
 		profilPelajarPancasilaDimensionLabelByKey,
 		profilPelajarPancasilaDimensions,
@@ -39,6 +42,7 @@
 		  }
 		| null
 	>(null);
+	let kodeInput = $state('');
 	let tujuanInput = $state('');
 
 	const labelByKey = profilPelajarPancasilaDimensionLabelByKey;
@@ -52,10 +56,21 @@
 	const anySelected = $derived.by(() => selectedIds.length > 0);
 	const allSelected = $derived.by(() => totalData > 0 && selectedIds.length === totalData);
 	const canManage = $derived.by(() => data.tableReady && !!data.kelasId);
-	// Restrict editing for wali_asuh
+	// Restrict editing for wali_asuh and user (guru mapel)
 	const canEdit = $derived.by(() => {
 		const u = page.data.user as { type?: string } | null | undefined;
-		return u?.type !== 'wali_asuh';
+		if (u?.type === 'wali_asuh' || u?.type === 'user') return false;
+		// Wali kelas di kelas bukan miliknya: turun ke level guru (tidak bisa menambah).
+		if (u?.type === 'wali_kelas' && data.kelasId != null) {
+			const cuid = u as unknown as { kelasId?: number | null; ownKelasIds?: number[] | null };
+			const ownIds = cuid.ownKelasIds?.length
+				? cuid.ownKelasIds
+				: cuid.kelasId != null
+					? [cuid.kelasId]
+					: [];
+			if (ownIds.length > 0 && !ownIds.includes(data.kelasId)) return false;
+		}
+		return true;
 	});
 	const dimensionOptions = $derived.by(() => [...data.dimensiPilihan]);
 	const isModalOpen = $derived.by(() => modalState !== null);
@@ -103,6 +118,7 @@
 		if (!tableReady) {
 			if (selectedIds.length) selectedIds = [];
 			if (selectedDimensions.length) selectedDimensions = [];
+			if (kodeInput) kodeInput = '';
 			if (tujuanInput) tujuanInput = '';
 			if (modalState) modalState = null;
 			if (deleteDialogState) deleteDialogState = null;
@@ -122,6 +138,7 @@
 	function openAddModal() {
 		if (!canManage) return;
 		if (selectedDimensions.length) selectedDimensions = [];
+		kodeInput = '';
 		tujuanInput = '';
 		modalState = { mode: 'add' };
 	}
@@ -129,6 +146,7 @@
 	function openEditModal(item: Kokurikuler & { dimensi: DimensiProfilLulusanKey[] }) {
 		if (!canManage) return;
 		selectedDimensions = [...item.dimensi];
+		kodeInput = item.kode;
 		tujuanInput = item.tujuan;
 		modalState = { mode: 'edit', item };
 	}
@@ -145,9 +163,10 @@
 	}
 
 	function closeModal() {
-		if (modalState === null && !selectedDimensions.length && !tujuanInput) return;
+		if (modalState === null && !selectedDimensions.length && !kodeInput && !tujuanInput) return;
 		modalState = null;
 		if (selectedDimensions.length) selectedDimensions = [];
+		if (kodeInput) kodeInput = '';
 		if (tujuanInput) tujuanInput = '';
 	}
 
@@ -160,6 +179,10 @@
 		selectedDimensions = checked
 			? [...new Set([...selectedDimensions, dimension])]
 			: selectedDimensions.filter((existing) => existing !== dimension);
+	}
+
+	function handleKodeChange(value: string) {
+		kodeInput = value;
 	}
 
 	function handleTujuanChange(value: string) {
@@ -179,12 +202,15 @@
 	{dimensionOptions}
 	{selectedDimensions}
 	onToggleDimension={toggleDimension}
+	{kodeInput}
+	onKodeChange={handleKodeChange}
 	{tujuanInput}
 	onTujuanChange={handleTujuanChange}
 	onClose={closeModal}
 	onSuccess={({ form }) => {
 		form.reset();
 		selectedDimensions = [];
+		kodeInput = '';
 		tujuanInput = '';
 		closeModal();
 		invalidate('app:kokurikuler');
@@ -223,7 +249,7 @@
 				</p>
 			{/if}
 		</div>
-		<div class="flex flex-col gap-2 sm:flex-row">
+		<div class="flex flex-row max-sm:w-full">
 			{#if anySelected}
 				<button
 					type="button"
@@ -237,7 +263,7 @@
 				</button>
 			{:else}
 				<button
-					class="btn btn-soft shadow-none"
+					class="btn btn-soft rounded-r-none shadow-none max-sm:flex-1"
 					disabled={!canManage || !canEdit}
 					onclick={openAddModal}
 					title={!canEdit ? 'Anda tidak memiliki izin untuk menambah' : ''}
@@ -245,6 +271,96 @@
 					<Icon name="plus" />
 					Tambah
 				</button>
+
+				<!-- dropdown untuk import dan export -->
+				<div class="dropdown dropdown-end">
+					<button
+						title={!canEdit ? 'Anda tidak memiliki izin' : 'Export dan Import kokurikuler'}
+						type="button"
+						tabindex="0"
+						class={`btn btn-soft rounded-l-none shadow-none ${!canManage || !canEdit ? 'opacity-50' : ''}`}
+						disabled={!canManage || !canEdit}
+						aria-disabled={!canManage || !canEdit}
+					>
+						<Icon name="down" />
+					</button>
+
+					<!-- menu dropdown -->
+					<ul
+						tabindex="-1"
+						class="border-base-300 dropdown-content menu bg-base-100 z-50 mt-2 w-52 rounded-md border p-2 shadow-lg"
+					>
+						<li>
+							<button
+								type="button"
+								class={`w-full text-left ${!canManage ? 'pointer-events-none opacity-50' : ''}`}
+								disabled={!canManage}
+								aria-disabled={!canManage}
+								onclick={() =>
+									showModal({
+										title: 'Impor Kokurikuler',
+										body: ImportKokurikulerDialog,
+										dismissible: true
+									})}
+							>
+								<Icon name="import" />
+								Impor Kokurikuler
+							</button>
+						</li>
+						<li>
+							<button
+								type="button"
+								class={`w-full text-left ${!canManage ? 'pointer-events-none opacity-50' : ''}`}
+								disabled={!canManage}
+								aria-disabled={!canManage}
+								onclick={async () => {
+									try {
+										const resp = await fetch('/kokurikuler/export_kokurikuler', { method: 'GET' });
+										if (!resp.ok) {
+											const body = await resp.json().catch(() => ({}));
+											return toast({
+												message: body?.fail || 'Gagal mengekspor data.',
+												type: 'error'
+											});
+										}
+										const blob = await resp.blob();
+										const url = URL.createObjectURL(blob);
+										// prefer filename from Content-Disposition header set by server
+										let filename = `kokurikuler-${new Date().toISOString().slice(0, 10)}.xlsx`;
+										try {
+											const cd =
+												resp.headers.get('content-disposition') ||
+												resp.headers.get('Content-Disposition');
+											if (cd) {
+												// match filename*=UTF-8''encoded or filename="name"
+												const mStar = cd.match(/filename\*=UTF-8''([^;\n\r]+)/i);
+												const mBasic = cd.match(/filename="?([^";]+)"?/i);
+												if (mStar && mStar[1]) filename = decodeURIComponent(mStar[1]);
+												else if (mBasic && mBasic[1]) filename = mBasic[1];
+											}
+										} catch {
+											/* ignore and fallback */
+										}
+										const a = document.createElement('a');
+										a.href = url;
+										a.download = filename;
+										document.body.appendChild(a);
+										a.click();
+										document.body.removeChild(a);
+										URL.revokeObjectURL(url);
+										toast({ message: 'Ekspor berhasil.', type: 'success' });
+									} catch (err) {
+										console.error(err);
+										toast({ message: 'Terjadi kesalahan saat mengekspor.', type: 'error' });
+									}
+								}}
+							>
+								<Icon name="export" />
+								Ekspor Kokurikuler
+							</button>
+						</li>
+					</ul>
+				</div>
 			{/if}
 		</div>
 	</div>
@@ -262,8 +378,7 @@
 		<div class="alert border-error/60 bg-error/10 text-error-content mt-4 border border-dashed">
 			<Icon name="warning" />
 			<span>
-				Database kokurikuler belum siap. Jalankan <code>pnpm db:push</code> untuk menerapkan migrasi
-				terbaru.
+				Database kokurikuler belum siap. Jalankan <code>pnpm db:push</code> untuk menerapkan migrasi terbaru.
 			</span>
 		</div>
 	{/if}
@@ -285,6 +400,7 @@
 						/>
 					</th>
 					<th style="width: 60px;">No</th>
+					<th style="width: 100px; min-width: 80px;">Kode</th>
 					<th style="min-width: 200px;">8 DPL</th>
 					<th class="w-full" style="min-width: 260px;">Kegiatan Kokurikuler</th>
 					<th style="width: 140px; min-width: 120px;">Aksi</th>
@@ -303,6 +419,7 @@
 							/>
 						</td>
 						<td class="align-top">{index + 1}</td>
+						<td class="align-top font-mono text-sm">{item.kode}</td>
 						<td class="align-top">
 							{#if item.dimensi.length}
 								{item.dimensi
@@ -338,7 +455,7 @@
 					</tr>
 				{:else}
 					<tr>
-						<td class="py-6 text-center italic opacity-60" colspan="5">
+						<td class="py-6 text-center italic opacity-60" colspan="6">
 							Belum ada data kokurikuler
 						</td>
 					</tr>

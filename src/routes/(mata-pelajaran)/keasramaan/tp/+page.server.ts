@@ -2,61 +2,35 @@ import db from '$lib/server/db';
 import {
 	tableKeasramaan,
 	tableKeasramaanIndikator,
-	tableKeasramaanTujuan,
-	tableAuthUserKelas
+	tableKeasramaanTujuan
 } from '$lib/server/db/schema';
+import { unflattenFormData } from '$lib/utils';
 import { fail, redirect, error } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
-import { authority } from '../../../pengguna/utils.server';
 
 const TABLE_INDIKATOR_MISSING_MESSAGE =
 	'Tabel indikator keasramaan belum tersedia. Jalankan "pnpm db:push" untuk menerapkan migrasi terbaru.';
 const TABLE_TUJUAN_MISSING_MESSAGE =
 	'Tabel tujuan keasramaan belum tersedia. Jalankan "pnpm db:push" untuk menerapkan migrasi terbaru.';
 
-function isTableMissingError(error: unknown, tableName: string) {
-	return (
-		error instanceof Error &&
-		error.message.includes('no such table') &&
-		error.message.includes(tableName)
-	);
+// Driver membungkus error SQL di dalam `cause`, jadi pesan asli ada di sana
+function isTableMissingError(err: unknown, tableName: string) {
+	const messages = [err instanceof Error ? err.message : '', getErrorCause(err)]
+		.filter(Boolean)
+		.join(' ');
+	return messages.includes('no such table') && messages.includes(tableName);
+}
+
+function getErrorCause(err: unknown): string {
+	const cause = (err as { cause?: unknown })?.cause;
+	if (cause instanceof Error) return cause.message;
+	return typeof cause === 'string' ? cause : '';
 }
 
 export async function load({ depends, url, parent }) {
 	depends('app:keasramaan:tp');
-	const { kelasAktif, user } = await parent();
+	const { kelasAktif } = await parent();
 
-	// Permission check: same logic as parent keasramaan page
-	if (kelasAktif?.id) {
-		const userType = (user as { type?: string; id?: number; kelasId?: number } | null)?.type;
-
-		// Allow admin, wali_kelas, and wali_asuh without further checks
-		if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-			// For 'user' type (guru), check rapor_manage permission OR kelas assignment
-			if (userType === 'user' && user?.id) {
-				const userPermissions = (user as { permissions?: string[] })?.permissions ?? [];
-				const hasRaporManage = userPermissions.includes('rapor_manage');
-
-				if (!hasRaporManage) {
-					// Check if user has access to this kelas via join table
-					const hasKelasAccess = await db.query.tableAuthUserKelas.findFirst({
-						columns: { id: true },
-						where: and(
-							eq(tableAuthUserKelas.authUserId, user.id),
-							eq(tableAuthUserKelas.kelasId, kelasAktif.id)
-						)
-					});
-
-					if (!hasKelasAccess) {
-						throw redirect(303, `/forbidden?required=rapor_manage`);
-					}
-				}
-			} else {
-				// Other user types need rapor_manage permission
-				authority('rapor_manage');
-			}
-		}
-	}
 	const indikatorIdParam = url.searchParams.get('indikatorId');
 
 	if (!indikatorIdParam) {
@@ -72,8 +46,8 @@ export async function load({ depends, url, parent }) {
 		| (typeof tableKeasramaanIndikator.$inferSelect & {
 				keasramaan: typeof tableKeasramaan.$inferSelect;
 		  })
-		| null = null;
-	let tujuan: (typeof tableKeasramaanTujuan.$inferSelect)[] = [];
+		| null;
+	let tujuan: (typeof tableKeasramaanTujuan.$inferSelect)[];
 	let tujuanTableReady = true;
 
 	try {
@@ -100,7 +74,8 @@ export async function load({ depends, url, parent }) {
 	try {
 		tujuan = await db.query.tableKeasramaanTujuan.findMany({
 			where: eq(tableKeasramaanTujuan.indikatorId, indikatorId),
-			orderBy: asc(tableKeasramaanTujuan.createdAt)
+			// id as tiebreaker so rows sharing createdAt keep insertion order
+			orderBy: [asc(tableKeasramaanTujuan.createdAt), asc(tableKeasramaanTujuan.id)]
 		});
 	} catch (err) {
 		if (isTableMissingError(err, 'keasramaan_tujuan')) {
@@ -123,11 +98,32 @@ export async function load({ depends, url, parent }) {
 	};
 }
 
+function canManageKeasramaan(user: unknown): boolean {
+	if (!user || typeof user !== 'object') return false;
+	const u = user as { type?: string };
+	return (
+		u.type === 'admin' ||
+		u.type === 'kepala_sekolah' ||
+		u.type === 'wali_kelas' ||
+		u.type === 'wali_asuh' ||
+		u.type === 'wali_asrama'
+	);
+}
+
+function collectDeskripsi(formData: FormData): string[] {
+	const body = unflattenFormData<{ tujuan?: Record<string, { deskripsi?: string }> }>(formData);
+	return Object.values(body.tujuan ?? {})
+		.map((item) => (item?.deskripsi ?? '').trim())
+		.filter((deskripsi) => deskripsi.length > 0);
+}
+
 export const actions = {
-	create: async ({ request }) => {
+	create: async ({ request, locals }) => {
+		if (!canManageKeasramaan(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin' });
+		}
 		const formData = await request.formData();
 		const indikatorIdRaw = formData.get('indikatorId');
-		const deskripsi = formData.get('deskripsi')?.toString().trim() ?? '';
 
 		if (!indikatorIdRaw) {
 			return fail(400, { fail: 'Indikator tidak valid' });
@@ -138,12 +134,16 @@ export const actions = {
 			return fail(400, { fail: 'Indikator tidak valid' });
 		}
 
-		if (!deskripsi) {
+		const deskripsiList = collectDeskripsi(formData);
+
+		if (deskripsiList.length === 0) {
 			return fail(400, { fail: 'Tujuan pembelajaran keasramaan wajib diisi' });
 		}
 
 		try {
-			await db.insert(tableKeasramaanTujuan).values({ indikatorId, deskripsi });
+			await db
+				.insert(tableKeasramaanTujuan)
+				.values(deskripsiList.map((deskripsi) => ({ indikatorId, deskripsi })));
 		} catch (err) {
 			if (isTableMissingError(err, 'keasramaan_tujuan')) {
 				return fail(500, { fail: TABLE_TUJUAN_MISSING_MESSAGE });
@@ -154,10 +154,18 @@ export const actions = {
 			throw err;
 		}
 
-		return { message: 'Tujuan pembelajaran keasramaan berhasil ditambahkan' };
+		return {
+			message:
+				deskripsiList.length === 1
+					? 'Tujuan pembelajaran keasramaan berhasil ditambahkan'
+					: `${deskripsiList.length} tujuan pembelajaran keasramaan berhasil ditambahkan`
+		};
 	},
 
-	update: async ({ request }) => {
+	update: async ({ request, locals }) => {
+		if (!canManageKeasramaan(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin' });
+		}
 		const formData = await request.formData();
 		const idRaw = formData.get('id');
 		const indikatorIdRaw = formData.get('indikatorId');
@@ -205,7 +213,10 @@ export const actions = {
 		return { message: 'Tujuan pembelajaran keasramaan berhasil diperbarui', id };
 	},
 
-	delete: async ({ request }) => {
+	delete: async ({ request, locals }) => {
+		if (!canManageKeasramaan(locals.user)) {
+			return fail(403, { fail: 'Anda tidak memiliki izin' });
+		}
 		const formData = await request.formData();
 		const rawIds = formData.getAll('ids');
 		const ids = Array.from(

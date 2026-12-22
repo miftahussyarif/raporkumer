@@ -9,8 +9,11 @@
 	type SekolahSelected = Pick<Sekolah, 'id' | 'nama' | 'npsn' | 'jenjangPendidikan'>;
 
 	const { data } = $props<{ data: PageData }>();
+	// svelte-ignore state_referenced_locally
 	const selectedSekolahId = data.selectedSekolahId ? String(data.selectedSekolahId) : '';
+	// svelte-ignore state_referenced_locally
 	const selectedSekolah = (data.selectedSekolah ?? null) as SekolahSelected | null;
+	// svelte-ignore state_referenced_locally
 	let tahunAjaranState = $state((data.tahunAjaran ?? []) as TahunAjaranItem[]);
 	let selectedIdsSet = $state<Set<number>>(new Set());
 	let editingId = $state<number | 'new' | null>(null);
@@ -130,7 +133,7 @@
 		</p>
 	{/if}
 
-	<div class="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
+	<div class="mt-4 flex flex-row items-center justify-between gap-2">
 		<button class="btn btn-soft shadow-none sm:w-auto" type="button" onclick={() => history.back()}>
 			<Icon name="left" />
 			Kembali
@@ -146,8 +149,8 @@
 					{/if}
 					<button
 						class={hasSelection
-							? 'btn btn-error btn-soft shadow-none sm:max-w-40'
-							: 'btn btn-soft shadow-none sm:max-w-40'}
+							? 'btn btn-error btn-soft w-full shadow-none sm:max-w-40'
+							: 'btn btn-soft w-full shadow-none sm:max-w-40'}
 						type={hasSelection ? 'submit' : 'button'}
 						onclick={!hasSelection ? handleCreateRow : undefined}
 						disabled={hasSelection
@@ -209,7 +212,7 @@
 										{syncCreateFormState(submitting, invalid)}
 										<input type="hidden" name="sekolahId" value={selectedSekolahId} />
 										<input
-											class="input input-sm input-bordered w-full"
+											class="input bg-base-300 dark:border-none input-sm input-bordered w-full"
 											name="nama"
 											placeholder="2025/2026"
 											required

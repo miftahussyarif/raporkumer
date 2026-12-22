@@ -27,9 +27,11 @@
 	const currentPage = $derived.by(() => data.page?.currentPage ?? 1);
 	const totalPages = $derived.by(() => Math.max(1, data.page?.totalPages ?? 1));
 
+	// svelte-ignore state_referenced_locally
 	let selectedKeasramaanValue = $state(
 		data.selectedKeasramaanId ? String(data.selectedKeasramaanId) : ''
 	);
+	// svelte-ignore state_referenced_locally
 	let searchTerm = $state(data.search ?? '');
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let isDownloadingTemplate = $state(false);
@@ -177,7 +179,8 @@
 					}
 				}
 			},
-			onNegative: { label: 'Batal', icon: 'close' },
+			onNeutral: { label: 'Batal', icon: 'close' },
+			spreadActions: true,
 			dismissible: true
 		});
 	}

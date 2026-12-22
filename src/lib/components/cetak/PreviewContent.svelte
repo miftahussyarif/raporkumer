@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Icon from '$lib/components/icon.svelte';
 
-	type DocumentType = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'keasramaan';
+	type DocumentType = 'cover' | 'biodata' | 'rapor' | 'piagam' | 'keasramaan' | 'jurnal-mengajar';
 
 	type PreviewPayload = {
 		meta?: { title?: string | null } | null;
@@ -33,10 +33,15 @@
 	} = $props();
 
 	// Props digunakan untuk re-rendering dan reaktivitas, meskipun tidak langsung di template
+	// svelte-ignore state_referenced_locally
 	void selectedTemplate;
+	// svelte-ignore state_referenced_locally
 	void bgRefreshKey;
+	// svelte-ignore state_referenced_locally
 	void onPrintableReady;
+	// svelte-ignore state_referenced_locally
 	void onBulkPrintableReady;
+	// svelte-ignore state_referenced_locally
 	void showBgLogo;
 </script>
 
@@ -48,7 +53,7 @@
 {:else if previewDocument && previewData}
 	<div class="alert alert-info mt-6">
 		<Icon name="info" />
-		<span>Pilih murid dan klik tombol "Download PDF" untuk mengunduh dokumen.</span>
+		<span>Pilih murid dan klik tombol "Unduh PDF" untuk mengunduh dokumen.</span>
 	</div>
 {/if}
 

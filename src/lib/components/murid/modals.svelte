@@ -51,7 +51,21 @@
 {/if}
 
 {#if page.state.modal?.name === 'detail-murid'}
-	<dialog class="modal" onclose={() => history.back()} open>
+	<dialog
+		class="modal"
+		onclose={() => history.back()}
+		onclick={(e) => {
+			// Close only when the actual hit target is outside the modal box.
+			// Coordinate checks break here: checking a tab swaps the tab-content
+			// before this handler runs, the box shrinks/re-centers, and stale
+			// click coordinates can land outside the new rect (falsely closing).
+			const box = e.currentTarget.querySelector('.modal-box');
+			if (box && e.target instanceof Node && !box.contains(e.target)) {
+				e.currentTarget.close();
+			}
+		}}
+		open
+	>
 		<div class="modal-box p-4 sm:w-full sm:max-w-2xl">
 			<DetailMurid data={page.state.modal?.data} />
 		</div>
@@ -80,7 +94,7 @@
 					</p>
 				{/if}
 				<p class="mt-4 text-sm opacity-70">Tindakan ini tidak bisa dibatalkan.</p>
-				<div class="mt-6 flex justify-end gap-2">
+				<div class="modal-action">
 					<button class="btn btn-soft shadow-none" type="button" onclick={() => history.back()}>
 						<Icon name="close" />
 						Batal

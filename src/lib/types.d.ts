@@ -4,6 +4,7 @@ interface MenuItem {
 	icon?: IconName;
 	tags?: string[];
 	subMenu?: MenuItem[];
+	condition?: 'genap' | 'ganjil';
 }
 
 interface PageMeta {
@@ -41,10 +42,12 @@ interface CoverPrintData {
 
 interface BiodataPrintData {
 	sekolah: {
+		id?: number;
 		nama: string;
-		logoUrl?: string | null;
+		bgLogoSrc?: string | null;
 		statusKepalaSekolah?: string | null;
 	};
+	showBgLogo?: boolean;
 	murid: {
 		id?: number;
 		foto?: string | null;
@@ -96,11 +99,13 @@ interface BiodataPrintData {
 
 interface RaporPrintData {
 	sekolah: {
+		id?: number;
 		nama: string;
 		alamat: string;
-		logoUrl?: string | null;
+		bgLogoSrc?: string | null;
 		jenjangVariant?: string | null;
 	};
+	raporPeriode?: 'rts' | 'ras';
 	murid: {
 		nama: string;
 		nis: string;
@@ -117,6 +122,8 @@ interface RaporPrintData {
 	waliKelas: {
 		nama: string;
 		nip?: string | null;
+		ttdUserId?: number | null;
+		ttdFallbackSekolahId?: number | null;
 	};
 	kepalaSekolah: {
 		nama: string;
@@ -128,7 +135,7 @@ interface RaporPrintData {
 		mataPelajaran: string;
 		nilaiAkhir: string;
 		deskripsi: string;
-		jenis?: 'wajib' | 'pilihan' | 'mulok' | 'kejuruan';
+		jenis?: 'belum_dipetakan' | 'wajib' | 'pilihan' | 'mulok' | 'kejuruan' | 'pemberdayaan';
 	}>;
 	kokurikuler: string;
 	hasKokurikuler: boolean;
@@ -143,6 +150,7 @@ interface RaporPrintData {
 	};
 	catatanWali: string;
 	tanggapanOrangTua: string;
+	naik: boolean;
 	ttd: {
 		tempat: string;
 		tanggal: string;
@@ -150,12 +158,16 @@ interface RaporPrintData {
 
 	// Mode for tujuan pembelajaran display: compact | full-desc
 	tpMode?: 'compact' | 'full-desc';
+	showBgLogo?: boolean;
 }
 
 interface PiagamPrintData {
 	sekolah: {
+		id?: number;
 		nama: string;
 		jenjang: 'sd' | 'smp' | 'sma' | 'slb' | 'pkbm' | 'srt';
+		jenjangVariant?: string | null;
+		naungan?: 'kemendikbud' | 'kemsos' | 'kemenag' | null;
 		npsn: string;
 		alamat: {
 			jalan: string;
@@ -185,6 +197,7 @@ interface PiagamPrintData {
 	periode: {
 		semester: string;
 		tahunAjaran: string;
+		namaKelas: string | null;
 	};
 	ttd: {
 		tempat: string;
@@ -197,12 +210,15 @@ interface PiagamPrintData {
 		waliKelas: {
 			nama: string;
 			nip?: string | null;
+			ttdUserId?: number | null;
+			ttdFallbackSekolahId?: number | null;
 		};
 	};
 }
 
 interface KeasramaanPrintData {
 	sekolah: {
+		id?: number;
 		nama: string;
 		alamat: string;
 		logoUrl?: string | null;
@@ -300,6 +316,18 @@ declare module 'exceljs' {
 	}
 
 	export interface Worksheet {
+		rowCount: number;
+		addRow(row: unknown[]): void;
+		mergeCells(range: string): void;
+		getCell(
+			address: string | number,
+			column?: number
+		): {
+			value: unknown;
+			alignment: { horizontal?: string; vertical?: string };
+			font: { bold?: boolean; size?: number };
+			border: Record<string, { style: string; color?: { argb: string } }>;
+		};
 		addRows(rows: Array<unknown>): void;
 		getColumn(index: number): { width?: number };
 		views?: unknown;

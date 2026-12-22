@@ -22,8 +22,13 @@ export async function load({ depends, url, parent }) {
 
 	// Permission check: Allow admin, wali_kelas, wali_asuh, and users with rapor_manage
 	const userType = (user as { type?: string } | null)?.type;
-	if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-		authority('rapor_manage');
+	if (
+		userType !== 'admin' &&
+		userType !== 'kepala_sekolah' &&
+		userType !== 'wali_kelas' &&
+		userType !== 'wali_asuh'
+	) {
+		authority('mata_pelajaran_ekstrakurikuler');
 	}
 
 	depends('app:ekstrakurikuler:tp');
@@ -38,8 +43,8 @@ export async function load({ depends, url, parent }) {
 		throw error(400, 'ID ekstrakurikuler tidak valid');
 	}
 
-	let ekstrakurikuler: Ekstrakurikuler | null = null;
-	let tujuan: EkstrakurikulerTujuan[] = [];
+	let ekstrakurikuler: Ekstrakurikuler | null;
+	let tujuan: EkstrakurikulerTujuan[];
 	let tujuanTableReady = true;
 
 	try {
@@ -92,8 +97,13 @@ export const actions = {
 	create: async ({ request, locals }) => {
 		// Allow admin, wali_kelas, wali_asuh, and users with rapor_manage
 		const userType = (locals.user as { type?: string } | null)?.type;
-		if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-			authority('rapor_manage');
+		if (
+			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
+			userType !== 'wali_kelas' &&
+			userType !== 'wali_asuh'
+		) {
+			authority('mata_pelajaran_ekstrakurikuler');
 		}
 
 		const formData = await request.formData();
@@ -131,8 +141,13 @@ export const actions = {
 	update: async ({ request, locals }) => {
 		// Allow admin, wali_kelas, wali_asuh, and users with rapor_manage
 		const userType = (locals.user as { type?: string } | null)?.type;
-		if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-			authority('rapor_manage');
+		if (
+			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
+			userType !== 'wali_kelas' &&
+			userType !== 'wali_asuh'
+		) {
+			authority('mata_pelajaran_ekstrakurikuler');
 		}
 
 		const formData = await request.formData();
@@ -188,8 +203,13 @@ export const actions = {
 	delete: async ({ request, locals }) => {
 		// Allow admin, wali_kelas, wali_asuh, and users with rapor_manage
 		const userType = (locals.user as { type?: string } | null)?.type;
-		if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-			authority('rapor_manage');
+		if (
+			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
+			userType !== 'wali_kelas' &&
+			userType !== 'wali_asuh'
+		) {
+			authority('mata_pelajaran_ekstrakurikuler');
 		}
 
 		const formData = await request.formData();

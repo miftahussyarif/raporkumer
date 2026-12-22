@@ -125,31 +125,37 @@
 	</h2>
 
 	<div class="mb-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-		<button class="btn btn-soft shadow-none" type="button" onclick={() => history.back()}>
-			<Icon name="left" />
-			Kembali
-		</button>
-		{#if anySelected}
+		<div class="grid grid-cols-2 gap-2 sm:contents">
 			<button
-				class="btn btn-error btn-soft shadow-none sm:ml-auto sm:max-w-40"
+				class="btn btn-soft w-full shadow-none sm:w-auto"
 				type="button"
-				onclick={openBulkDelete}
-				disabled={!anySelected || !canManage}
+				onclick={() => history.back()}
 			>
-				<Icon name="del" />
-				Hapus TP
+				<Icon name="left" />
+				Kembali
 			</button>
-		{:else}
-			<button
-				class={`btn btn-soft shadow-none sm:max-w-40 ${isCreateMode ? 'btn-error' : ''}`}
-				type="button"
-				onclick={isCreateMode ? closeForm : openCreateForm}
-				disabled={!canManage || isEditMode}
-			>
-				<Icon name={isCreateMode ? 'close' : 'plus'} />
-				{isCreateMode ? 'Batal' : 'Tambah TP'}
-			</button>
-		{/if}
+			{#if anySelected}
+				<button
+					class="btn btn-error btn-soft w-full shadow-none sm:ml-auto sm:max-w-40"
+					type="button"
+					onclick={openBulkDelete}
+					disabled={!anySelected || !canManage}
+				>
+					<Icon name="del" />
+					Hapus TP
+				</button>
+			{:else}
+				<button
+					class={`btn btn-soft w-full shadow-none sm:max-w-40 ${isCreateMode ? 'btn-error' : ''}`}
+					type="button"
+					onclick={isCreateMode ? closeForm : openCreateForm}
+					disabled={!canManage || isEditMode}
+				>
+					<Icon name={isCreateMode ? 'close' : 'plus'} />
+					{isCreateMode ? 'Batal' : 'Tambah TP'}
+				</button>
+			{/if}
+		</div>
 	</div>
 
 	{#if !data.tujuanTableReady}
@@ -212,8 +218,7 @@
 										required
 										disabled={!canManage}
 										aria-invalid={invalid}
-										aria-busy={submitting}
-									></textarea>
+										aria-busy={submitting}></textarea>
 								{/snippet}
 							</FormEnhance>
 						</td>
@@ -269,15 +274,14 @@
 											<input name="ekstrakurikulerId" value={data.ekstrakurikuler.id} hidden />
 											<input name="id" value={item.id} hidden />
 											<textarea
-												class="textarea dark:bg-base-300 w-full dark:border-none"
+												class="textarea dark:bg-base-300 w-full bg-base-200 dark:border-none"
 												placeholder="Tulis tujuan pembelajaran ekstrakurikuler"
 												name="deskripsi"
 												bind:value={deskripsiInput}
 												required
 												disabled={!canManage}
 												aria-invalid={invalid}
-												aria-busy={submitting}
-											></textarea>
+												aria-busy={submitting}></textarea>
 										{/snippet}
 									</FormEnhance>
 								</td>

@@ -20,6 +20,9 @@
 		handlePrimaryActionClick,
 		isTambahTpDisabled,
 		tambahTpTooltip,
+		onGenerate,
+		isGenerateDisabled = false,
+		generateTooltip = undefined,
 		hasSelection,
 		isInteractionLocked,
 		isCreateModeActive,
@@ -69,7 +72,25 @@
 	</h2>
 
 	<button
-		class="btn btn-soft w-full shadow-none sm:w-auto sm:max-w-40"
+		class="btn btn-soft w-full shadow-none max-sm:hidden sm:w-auto sm:max-w-40"
+		type="button"
+		onclick={() => onOpenImport && onOpenImport()}
+		disabled={isImportDisabled}
+		title={importTooltip}
+	>
+		<Icon name="import" />
+		Import TP
+	</button>
+</div>
+
+<div class="mb-2 grid grid-cols-2 gap-2 sm:hidden">
+	<button class="btn btn-soft shadow-none" type="button" onclick={() => onBack?.()}>
+		<Icon name="left" />
+		Kembali
+	</button>
+
+	<button
+		class="btn btn-soft shadow-none"
 		type="button"
 		onclick={() => onOpenImport && onOpenImport()}
 		disabled={isImportDisabled}
@@ -82,15 +103,15 @@
 
 <!-- action row -->
 <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-	<button class="btn btn-soft shadow-none" type="button" onclick={() => onBack?.()}>
+	<button class="btn btn-soft shadow-none max-sm:hidden" type="button" onclick={() => onBack?.()}>
 		<Icon name="left" />
 		Kembali
 	</button>
 
 	{#if showAgamaSelect}
-		<div class="form-control sm:w-60">
+		<div class="form-control overflow-hidden sm:w-60">
 			<select
-				class="select bg-base-200 w-full shadow-none dark:border-none"
+				class="select bg-base-200 w-full truncate shadow-none dark:border-none"
 				id={agamaSelectId}
 				bind:this={agamaEl}
 				aria-label="Pilih Agama"
@@ -109,40 +130,55 @@
 		</div>
 	{/if}
 
-	<button
-		class="btn btn-soft shadow-none sm:ml-auto sm:max-w-40"
-		type="button"
-		onclick={() => handlePrimaryActionClick && handlePrimaryActionClick()}
-		disabled={isTambahTpDisabled}
-		title={tambahTpTooltip}
-		class:btn-error={hasSelection}
-		class:btn-secondary={isInteractionLocked}
-	>
-		<Icon name={hasSelection ? 'del' : isInteractionLocked ? 'close' : 'plus'} />
-		{hasSelection ? 'Hapus TP' : isInteractionLocked ? 'Batalkan' : 'Tambah TP'}
-	</button>
-
-	{#if isCreateModeActive || isEditModeActive}
+	{#if onGenerate}
 		<button
-			class="btn btn-primary shadow-none sm:max-w-40"
+			class="btn btn-soft btn-info w-full shadow-none sm:w-auto sm:max-w-40"
 			type="button"
-			onclick={() => submitActiveForm && submitActiveForm()}
-			disabled={!activeFormId || isFormSubmitting}
-			aria-busy={isFormSubmitting}
+			onclick={() => onGenerate && onGenerate()}
+			disabled={isGenerateDisabled}
+			title={generateTooltip}
 		>
-			<Icon name="save" />
-			Simpan
-		</button>
-	{:else}
-		<button
-			class="btn shadow-none sm:max-w-40 {isEditingBobot ? '' : 'btn-soft'}"
-			type="button"
-			onclick={() => toggleBobotEditing && toggleBobotEditing()}
-			disabled={!hasGroups}
-			class:btn-success={isEditingBobot}
-		>
-			<Icon name="percent" />
-			{isEditingBobot ? 'Simpan Bobot' : 'Atur Bobot'}
+			<Icon name="sparkles" />
+			Generate
 		</button>
 	{/if}
+
+	<div class="grid grid-cols-2 gap-2 sm:ml-auto sm:flex sm:items-center">
+		<button
+			class="btn btn-soft w-full shadow-none sm:w-auto sm:max-w-40"
+			type="button"
+			onclick={() => handlePrimaryActionClick && handlePrimaryActionClick()}
+			disabled={isTambahTpDisabled}
+			title={tambahTpTooltip}
+			class:btn-error={hasSelection}
+			class:btn-secondary={isInteractionLocked}
+		>
+			<Icon name={hasSelection ? 'del' : isInteractionLocked ? 'close' : 'plus'} />
+			{hasSelection ? 'Hapus TP' : isInteractionLocked ? 'Batalkan' : 'Tambah TP'}
+		</button>
+
+		{#if isCreateModeActive || isEditModeActive}
+			<button
+				class="btn btn-primary w-full shadow-none sm:w-auto sm:max-w-40"
+				type="button"
+				onclick={() => submitActiveForm && submitActiveForm()}
+				disabled={!activeFormId || isFormSubmitting}
+				aria-busy={isFormSubmitting}
+			>
+				<Icon name="save" />
+				Simpan
+			</button>
+		{:else}
+			<button
+				class="btn w-full shadow-none sm:w-auto sm:max-w-40 {isEditingBobot ? '' : 'btn-soft'}"
+				type="button"
+				onclick={() => toggleBobotEditing && toggleBobotEditing()}
+				disabled={!hasGroups}
+				class:btn-success={isEditingBobot}
+			>
+				<Icon name="percent" />
+				{isEditingBobot ? 'Simpan Bobot' : 'Atur Bobot'}
+			</button>
+		{/if}
+	</div>
 </div>

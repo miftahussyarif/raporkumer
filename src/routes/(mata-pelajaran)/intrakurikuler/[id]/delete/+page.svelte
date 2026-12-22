@@ -4,32 +4,21 @@
 	import { page } from '$app/state';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
-	import {
-		agamaMapelLabelByName,
-		agamaMapelNames,
-		agamaParentName,
-		jenisMapel
-	} from '$lib/statics.js';
+	import { agamaMapelLabelByName, agamaMapelNames, agamaParentName } from '$lib/statics.js';
+	import { jenisMapelLabel } from '$lib/jenis-mapel';
 
 	let { data } = $props();
 	let confirmDelete = $state(false);
 	const invalidateTargets = ['app:mapel', 'app:mapel_tp-rl', 'app:asesmen-formatif'];
 	const AGAMA_MAPEL_NAME_SET = new Set<string>(agamaMapelNames);
+	// svelte-ignore state_referenced_locally
 	const isAgamaMapel = AGAMA_MAPEL_NAME_SET.has(data.mapel.nama);
+	// svelte-ignore state_referenced_locally
 	const agamaLabel = agamaMapelLabelByName[data.mapel.nama] ?? '';
-
-	// Dapatkan jenjang varian dari sekolah (misalnya 'SMK')
-	const jenjangVariant = $derived.by(() => {
-		const sekolah = page.data.sekolah as { jenjangVariant?: string | null } | null | undefined;
-		return sekolah?.jenjangVariant ?? null;
-	});
 
 	// Fungsi untuk mendapatkan label jenis mapel yang dinamis berdasarkan jenjang
 	function getJenisMapelLabel(jenis: string): string {
-		if (jenis === 'wajib' && jenjangVariant?.toUpperCase() === 'SMK') {
-			return 'Mata Pelajaran Umum';
-		}
-		return jenisMapel[jenis as MataPelajaran['jenis']] ?? jenis;
+		return jenisMapelLabel(jenis as MataPelajaran['jenis'], page.data.sekolah);
 	}
 </script>
 
@@ -85,7 +74,7 @@
 		</div>
 
 		<div class="mt-4 flex justify-end gap-2">
-			<button class="btn btn-soft shadow-none" type="button" onclick={() => history.back()}>
+			<button class="btn btn-soft shadow-none mr-auto" type="button" onclick={() => history.back()}>
 				<Icon name="close" />
 				Batal
 			</button>

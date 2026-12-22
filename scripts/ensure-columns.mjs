@@ -197,6 +197,30 @@ async function main() {
 			sql: `CREATE INDEX IF NOT EXISTS "asesmen_keasramaan_keasramaan_idx" ON "asesmen_keasramaan" ("keasramaan_id")`
 		});
 
+		// Ensure keputusan_murid table exists
+		await ensureTableExists(
+			client,
+			'keputusan_murid',
+			`
+			CREATE TABLE IF NOT EXISTS "keputusan_murid" (
+				"id" integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+				"murid_id" integer NOT NULL,
+				"naik" integer DEFAULT 1 NOT NULL,
+				"created_at" text NOT NULL,
+				"updated_at" text,
+				CONSTRAINT "keputusan_murid_murid_id_murid_id_fk" FOREIGN KEY ("murid_id") REFERENCES "murid" ("id") ON UPDATE NO ACTION ON DELETE CASCADE
+			)
+		`
+		);
+
+		await client.execute({
+			sql: `CREATE UNIQUE INDEX IF NOT EXISTS "keputusan_murid_murid_id_unique" ON "keputusan_murid" ("murid_id")`
+		});
+
+		await client.execute({
+			sql: `CREATE INDEX IF NOT EXISTS "keputusan_murid_murid_idx" ON "keputusan_murid" ("murid_id")`
+		});
+
 		// Ensure murid_ekstrakurikuler table exists (from migration 0030)
 		await ensureTableExists(
 			client,
@@ -400,6 +424,9 @@ async function main() {
 			{ table: 'sekolah', column: 'sumatif_bobot_lingkup', type: 'INTEGER DEFAULT 60' },
 			{ table: 'sekolah', column: 'sumatif_bobot_sts', type: 'INTEGER DEFAULT 20' },
 			{ table: 'sekolah', column: 'sumatif_bobot_sas', type: 'INTEGER DEFAULT 20' },
+			// Rapor Tengah Semester bobot: lingkup 70%, STS 30%
+			{ table: 'sekolah', column: 'sumatif_bobot_rts_lingkup', type: 'INTEGER DEFAULT 70' },
+			{ table: 'sekolah', column: 'sumatif_bobot_rts_sts', type: 'INTEGER DEFAULT 30' },
 			// Sekolah rapor kriteria columns
 			{ table: 'sekolah', column: 'rapor_kriteria_cukup', type: 'INTEGER DEFAULT 85' },
 			{ table: 'sekolah', column: 'rapor_kriteria_baik', type: 'INTEGER DEFAULT 95' },
@@ -426,6 +453,11 @@ async function main() {
 			{ table: 'kelas', column: 'wali_asrama_id', type: 'INTEGER' },
 			{ table: 'kelas', column: 'waliAsuhId', type: 'INTEGER' },
 			{ table: 'kelas', column: 'wali_asuh_id', type: 'INTEGER' },
+			// Per-class rapor criteria columns
+			{ table: 'kelas', column: 'rapor_kriteria_cukup', type: 'INTEGER' },
+			{ table: 'kelas', column: 'rapor_kriteria_baik', type: 'INTEGER' },
+			{ table: 'kelas', column: 'raporKriteriaCukup', type: 'INTEGER' },
+			{ table: 'kelas', column: 'raporKriteriaBaik', type: 'INTEGER' },
 
 			// status kepala sekolah (0027) - accept both variants
 			{
@@ -451,12 +483,30 @@ async function main() {
 			{ table: 'auth_user', column: 'pegawai_id', type: 'INTEGER' },
 			{ table: 'auth_user', column: 'kelas_id', type: 'INTEGER' },
 			{ table: 'auth_user', column: 'mata_pelajaran_id', type: 'INTEGER' },
+			// Profil pribadi pengguna (diisi via /pengaturan/profil)
+			{ table: 'auth_user', column: 'nama_lengkap', type: 'TEXT' },
+			{ table: 'auth_user', column: 'tempat_lahir', type: 'TEXT' },
+			{ table: 'auth_user', column: 'tanggal_lahir', type: 'TEXT' },
+			{ table: 'auth_user', column: 'jenis_kelamin', type: 'TEXT' },
+			{ table: 'auth_user', column: 'ijazah', type: 'TEXT' },
+			{ table: 'auth_user', column: 'tahun_ijazah', type: 'INTEGER' },
+			{ table: 'auth_user', column: 'status_kepegawaian', type: 'TEXT' },
+			{ table: 'auth_user', column: 'golongan', type: 'TEXT' },
+			{ table: 'auth_user', column: 'jabatan', type: 'TEXT' },
+			{ table: 'auth_user', column: 'pangkat', type: 'TEXT' },
+			{ table: 'auth_user', column: 'tanggal_diangkat', type: 'TEXT' },
+			{ table: 'auth_user', column: 'tanggal_bekerja', type: 'TEXT' },
+			{ table: 'auth_user', column: 'tanggal_gaji_berkala', type: 'TEXT' },
 			{ table: 'sekolah', column: 'kepala_sekolah_id', type: 'INTEGER' },
 			{ table: 'kelas', column: 'wali_kelas_id', type: 'INTEGER' },
 			{ table: 'murid', column: 'kelas_id', type: 'INTEGER' }, // Kolom foto untuk murid (path/filename foto murid)
-			{ table: 'murid', column: 'foto', type: 'TEXT' }, // Columns for mata_pelajaran relations used by asesmen/tujuan tables
+			{ table: 'murid', column: 'foto', type: 'TEXT' },
+			// wali asuh per murid (moved from kelas level)
+			{ table: 'murid', column: 'wali_asuh_nama', type: 'TEXT' },
+			{ table: 'murid', column: 'wali_asuh_nip', type: 'TEXT' }, // Columns for mata_pelajaran relations used by asesmen/tujuan tables
 			{ table: 'tujuan_pembelajaran', column: 'mata_pelajaran_id', type: 'INTEGER' },
 			{ table: 'asesmen_sumatif', column: 'mata_pelajaran_id', type: 'INTEGER' },
+			{ table: 'asesmen_sumatif', column: 'nilai_akhir_rts', type: 'REAL' },
 			{ table: 'asesmen_sumatif_tujuan', column: 'mata_pelajaran_id', type: 'INTEGER' },
 			{ table: 'asesmen_formatif', column: 'mata_pelajaran_id', type: 'INTEGER' },
 			// Tabel murid_ekstrakurikuler untuk tracking nilai kosong per murid (0030)

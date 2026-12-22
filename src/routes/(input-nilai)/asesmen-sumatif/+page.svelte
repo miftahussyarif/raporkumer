@@ -21,12 +21,15 @@
 		id: number;
 		no: number;
 		nama: string;
+		agamaLabel?: string | null;
 		nilaiAkhir: number | null;
+		nilaiAkhirRts: number | null;
 		naLingkup: number | null;
 		sts: number | null;
 		sas: number | null;
 		nilaiHref: string | null;
 		canNilai: boolean;
+		diisiUserLain?: boolean;
 	};
 
 	type PageState = {
@@ -42,13 +45,15 @@
 		selectedMapel: { id: number | null; nama: string } | null;
 		kelasAktif?: { nama?: string; fase?: string } | null;
 		daftarMurid: MuridRow[];
-		allowedAgamaForUser?: string | null;
+		allowedAgamaForUser?: string[];
 		page: PageState;
 	};
 
 	let { data }: { data: PageData } = $props();
 
+	// svelte-ignore state_referenced_locally
 	let selectedMapelValue = $state(data.selectedMapelValue ?? '');
+	// svelte-ignore state_referenced_locally
 	let searchTerm = $state(data.page.search ?? '');
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -63,18 +68,24 @@
 	let bobotLingkup = $state<number>(60);
 	let bobotSts = $state<number>(20);
 	let bobotSas = $state<number>(20);
+	let bobotLingkupRts = $state<number>(70);
+	let bobotStsRts = $state<number>(30);
 	let bobotLoading = $state(false);
 	let bobotSaving = $state(false);
 	let bobotError = $state<string | null>(null);
 
-	async function resetBobotToDefault() {
+	async function resetBobotToDefault(rapor: string = 'ras') {
 		bobotSaving = true;
 		bobotError = null;
 		try {
+			const body =
+				rapor === 'rts'
+					? { lingkup: 70, sts: 30, rapor: 'rts' }
+					: { lingkup: 60, sts: 20, sas: 20 };
 			const res = await fetch('/api/sekolah/sumatif-bobot', {
 				method: 'PUT',
 				headers: { 'content-type': 'application/json' },
-				body: JSON.stringify({ lingkup: 60, sts: 20, sas: 20 })
+				body: JSON.stringify(body)
 			});
 			const payload = await res.json();
 			if (!res.ok) {
@@ -82,9 +93,14 @@
 			}
 			toast(payload?.message ?? 'Bobot dikembalikan ke default.', 'success');
 			// update local state
-			bobotLingkup = 60;
-			bobotSts = 20;
-			bobotSas = 20;
+			if (rapor === 'rts') {
+				bobotLingkupRts = 70;
+				bobotStsRts = 30;
+			} else {
+				bobotLingkup = 60;
+				bobotSts = 20;
+				bobotSas = 20;
+			}
 			bobotError = null;
 			showBobotModal = false;
 			await invalidate('app:asesmen-sumatif');
@@ -98,8 +114,33 @@
 	}
 
 	// Download template as Excel (.xlsx) — delegated to modular helper in $lib
+	function normalizeAgamaToKey(agama: string | null | undefined): string {
+		const n = agama?.trim().toLowerCase() ?? '';
+		if (n === 'islam') return 'islam';
+		if (n === 'kristen' || n === 'protestan') return 'kristen';
+		if (n === 'katolik' || n === 'katholik') return 'katolik';
+		if (n === 'hindu') return 'hindu';
+		if (n === 'buddha' || n === 'budha' || n === 'buddhist') return 'buddha';
+		if (n === 'khonghucu' || n === 'konghucu' || n === 'khong hu cu') return 'konghuchu';
+		return n;
+	}
+
 	async function downloadTemplate() {
 		try {
+			// Fetch all students in the class (bypass pagination) so the template
+			// includes every student, not just the current page.
+			const kelasId = (data as any).kelasAktif?.id ?? null;
+			let allMurid: { id: number; nama: string; agama: string }[] | null = null;
+			if (kelasId) {
+				try {
+					const res = await fetch(`/api/murid/daftar?kelas_id=${kelasId}`);
+					if (res.ok) allMurid = await res.json();
+				} catch (_) {
+					// fall back to paginated list below
+				}
+			}
+			let daftarMuridExport = allMurid ?? data.daftarMurid;
+
 			// Determine which mata pelajaran to use
 			const mapelIdStr =
 				selectedMapelValue ?? data.selectedMapel?.id ?? data.mapelList?.[0]?.value ?? '';
@@ -180,10 +221,15 @@
 										// ignore resolve errors
 									}
 								}
+								const filteredMurid = Array.isArray(daftarMuridExport)
+									? daftarMuridExport.filter(
+											(m: any) => !('agama' in m) || normalizeAgamaToKey(m.agama) === chosenKey
+										)
+									: daftarMuridExport;
 								await downloadTemplateXLSX({
 									mapelName: chosen.name,
 									kelasName: data.kelasAktif?.nama ?? 'Nama Kelas',
-									daftarMurid: data.daftarMurid,
+									daftarMurid: filteredMurid,
 									lingkupGroups: finalLingkupGroups,
 									mapelId: resolvedMapelId,
 									kelasId: kelasId
@@ -193,7 +239,8 @@
 							}
 						}
 					},
-					onNegative: { label: 'Batal', icon: 'close' },
+					onNeutral: { label: 'Batal', icon: 'close' },
+					spreadActions: true,
 					dismissible: true
 				});
 				return;
@@ -202,7 +249,7 @@
 			await downloadTemplateXLSX({
 				mapelName: currentMapelName,
 				kelasName: data.kelasAktif?.nama ?? 'Nama Kelas',
-				daftarMurid: data.daftarMurid,
+				daftarMurid: daftarMuridExport,
 				lingkupGroups,
 				mapelId: Number.isInteger(mapelId) && mapelId > 0 ? mapelId : null,
 				kelasId: (data as any).kelasAktif?.id ?? null
@@ -314,7 +361,8 @@
 					}
 				}
 			},
-			onNegative: { label: 'Batal', icon: 'close' },
+			onNeutral: { label: 'Batal', icon: 'close' },
+			spreadActions: true,
 			dismissible: true
 		});
 	}
@@ -326,9 +374,11 @@
 			const res = await fetch('/api/sekolah/sumatif-bobot');
 			if (!res.ok) throw new Error('Gagal memuat bobot.');
 			const jsonData = await res.json();
-			bobotLingkup = Number(jsonData.lingkup ?? 60);
-			bobotSts = Number(jsonData.sts ?? 20);
-			bobotSas = Number(jsonData.sas ?? 20);
+			bobotLingkup = Number(jsonData.ras?.lingkup ?? 60);
+			bobotSts = Number(jsonData.ras?.sts ?? 20);
+			bobotSas = Number(jsonData.ras?.sas ?? 20);
+			bobotLingkupRts = Number(jsonData.rts?.lingkup ?? 70);
+			bobotStsRts = Number(jsonData.rts?.sts ?? 30);
 			showBobotModal = true;
 		} catch (err) {
 			bobotError = String((err as Error)?.message ?? 'Gagal memuat bobot.');
@@ -342,7 +392,48 @@
 		bobotSaving = true;
 		bobotError = null;
 
-		// accept values from modal event detail, otherwise fall back to current parent state
+		const rapor = event?.detail?.rapor ?? 'ras';
+
+		if (rapor === 'rts') {
+			const lingkupVal = event?.detail?.lingkup ?? bobotLingkupRts;
+			const stsVal = event?.detail?.sts ?? bobotStsRts;
+
+			const total = (Number(lingkupVal) || 0) + (Number(stsVal) || 0);
+			if (total !== 100) {
+				bobotError = 'Jumlah bobot harus berjumlah 100.';
+				bobotSaving = false;
+				return;
+			}
+			try {
+				const res = await fetch('/api/sekolah/sumatif-bobot', {
+					method: 'PUT',
+					headers: { 'content-type': 'application/json' },
+					body: JSON.stringify({
+						lingkup: Math.round(Number(lingkupVal)),
+						sts: Math.round(Number(stsVal)),
+						rapor: 'rts'
+					})
+				});
+				const payload = await res.json();
+				if (!res.ok) {
+					throw new Error(payload?.error ?? 'Gagal menyimpan bobot.');
+				}
+				toast(payload?.message ?? 'Bobot tersimpan.', 'success');
+				bobotLingkupRts = Math.round(Number(lingkupVal));
+				bobotStsRts = Math.round(Number(stsVal));
+				showBobotModal = false;
+				await invalidate('app:asesmen-sumatif');
+				await invalidate('app:asesmen-sumatif/formulir');
+			} catch (err) {
+				bobotError = String((err as Error)?.message ?? 'Gagal menyimpan bobot.');
+				toast(bobotError, 'error');
+			} finally {
+				bobotSaving = false;
+			}
+			return;
+		}
+
+		// RAS default
 		const lingkupVal = event?.detail?.lingkup ?? bobotLingkup;
 		const stsVal = event?.detail?.sts ?? bobotSts;
 		const sasVal = event?.detail?.sas ?? bobotSas;
@@ -368,12 +459,10 @@
 				throw new Error(payload?.error ?? 'Gagal menyimpan bobot.');
 			}
 			toast(payload?.message ?? 'Bobot tersimpan.', 'success');
-			// update parent's state to the saved values
 			bobotLingkup = Math.round(Number(lingkupVal));
 			bobotSts = Math.round(Number(stsVal));
 			bobotSas = Math.round(Number(sasVal));
 			showBobotModal = false;
-			// refresh related loads
 			await invalidate('app:asesmen-sumatif');
 			await invalidate('app:asesmen-sumatif/formulir');
 		} catch (err) {
@@ -517,10 +606,10 @@
 				</p>
 			{/if}
 		</div>
-		<div class="flex items-center gap-2">
+		<div class="flex items-center gap-2 max-sm:w-full">
 			<button
 				type="button"
-				class="btn btn-soft shadow-none"
+				class="btn btn-soft shadow-none max-sm:flex-1"
 				onclick={openBobotModal}
 				disabled={!canEdit}
 				title={!canEdit ? 'Anda tidak memiliki izin untuk mengatur bobot' : ''}
@@ -531,10 +620,10 @@
 		</div>
 	</div>
 
-	<div class="flex flex-col justify-between gap-2 sm:flex-row">
-		<form class="w-full md:max-w-80" method="get" use:autoSubmit>
+	<div class="flex flex-col justify-between gap-2 sm:flex-row sm:flex-wrap">
+		<form class="w-full sm:max-w-80 md:max-w-80" method="get" use:autoSubmit>
 			<select
-				class="select bg-base-200 w-full dark:border-none"
+				class="select bg-base-200 w-full truncate dark:border-none"
 				title="Pilih mata pelajaran"
 				name="mapel_id"
 				bind:value={selectedMapelValue}
@@ -563,7 +652,7 @@
 				title={!canEdit ? 'Anda tidak memiliki izin' : ''}
 			>
 				<Icon name="download" />
-				Download Template
+				Unduh Template
 			</button>
 			<button
 				class="btn btn-soft shadow-none"
@@ -631,7 +720,8 @@
 					<tr class="bg-base-200 dark:bg-base-300 text-base-content text-left font-bold">
 						<th style="width: 50px; min-width: 40px;">No</th>
 						<th class="min-w-48">Nama</th>
-						<th class="min-w-40">Nilai Akhir</th>
+						<th class="min-w-40">Nilai Tengah Semester</th>
+						<th class="min-w-40">Nilai Rapor Semester</th>
 						<th class="min-w-32">Aksi</th>
 					</tr>
 				</thead>
@@ -639,9 +729,33 @@
 					{#each data.daftarMurid as murid (murid.id)}
 						<tr>
 							<td>{murid.no}</td>
-							<td>{@html searchQueryMarker(data.page.search, murid.nama)}</td>
 							<td>
-								{#if murid.nilaiAkhir != null}
+								{@html searchQueryMarker(data.page.search, murid.nama)}
+								{#if murid.agamaLabel}
+									<div class="text-[11px] font-normal opacity-70">{murid.agamaLabel}</div>
+								{/if}
+							</td>
+							<td>
+								{#if murid.diisiUserLain}
+									<span class="text-base-content/60 text-sm italic">Data diisi oleh user lain</span>
+								{:else if murid.nilaiAkhirRts != null}
+									<p class="font-semibold">{formatScore(murid.nilaiAkhirRts)}</p>
+									<div class="text-base-content/70 mt-1 text-xs">
+										{#if murid.naLingkup != null}
+											<p>Lingkup Materi: {formatScore(murid.naLingkup)}</p>
+										{/if}
+										{#if murid.sts != null}
+											<p>STS: {formatScore(murid.sts)}</p>
+										{/if}
+									</div>
+								{:else}
+									<span class="text-base-content/60 text-sm italic">Belum dinilai</span>
+								{/if}
+							</td>
+							<td>
+								{#if murid.diisiUserLain}
+									<span class="text-base-content/60 text-sm italic">Data diisi oleh user lain</span>
+								{:else if murid.nilaiAkhir != null}
 									<p class="font-semibold">{formatScore(murid.nilaiAkhir)}</p>
 									<div class="text-base-content/70 mt-1 text-xs">
 										{#if murid.naLingkup != null}
@@ -677,7 +791,7 @@
 											: murid.canNilai
 												? 'Pilih mata pelajaran'
 												: data.allowedAgamaForUser
-													? `Hanya untuk murid beragama ${data.allowedAgamaForUser}`
+													? `Hanya untuk murid beragama ${data.allowedAgamaForUser.join(' / ')}`
 													: 'Anda tidak memiliki izin untuk menilai murid ini'}
 									>
 										<Icon name="edit" />
@@ -712,13 +826,14 @@
 	lingkup={bobotLingkup}
 	sts={bobotSts}
 	sas={bobotSas}
+	lingkupRts={bobotLingkupRts}
+	stsRts={bobotStsRts}
 	loading={bobotLoading}
 	saving={bobotSaving}
 	error={bobotError}
 	on:close={() => (showBobotModal = false)}
-	on:reset={() => {
-		// always reset to server default (defined in +server.ts)
-		void resetBobotToDefault();
+	on:reset={(e) => {
+		void resetBobotToDefault(e.detail.rapor);
 	}}
 	on:save={saveBobot}
 />

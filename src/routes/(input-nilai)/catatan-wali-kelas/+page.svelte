@@ -11,6 +11,7 @@
 	import { onDestroy, tick } from 'svelte';
 
 	let { data } = $props();
+	// svelte-ignore state_referenced_locally
 	let searchTerm = $state(data.page.search ?? '');
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let editingRowId = $state<number | null>(null);
@@ -180,6 +181,7 @@
 			return;
 		}
 		bulkCatatan = '';
+		let actions: { submit: () => void };
 		showModal({
 			title: 'Isi Catatan Sekaligus',
 			body: BulkFillModal,
@@ -191,11 +193,21 @@
 				onCatatanChange: (value: string) => {
 					bulkCatatan = value;
 				},
-				onRequestClose: () => hideModal(),
 				onSuccess: async () => {
 					await handleBulkSuccess();
+				},
+				onAction: (a: { submit: () => void }) => {
+					actions = a;
 				}
 			},
+			onPositive: {
+				label: 'Terapkan',
+				action: () => actions.submit()
+			},
+			onNeutral: {
+				label: 'Batal'
+			},
+			spreadActions: true,
 			dismissible: true,
 			onClose: handleBulkDialogClose
 		});
@@ -221,7 +233,7 @@
 		</div>
 		<button
 			type="button"
-			class="btn btn-primary btn-soft gap-2 self-start shadow-none sm:self-center"
+			class="btn btn-primary btn-soft gap-2 self-start shadow-none max-sm:w-full sm:self-center"
 			onclick={openBulkDialog}
 			disabled={!bulkTargetCount || editingRowId !== null || !canEdit}
 			title={!canEdit
@@ -292,8 +304,7 @@
 												bind:value={editingCatatan}
 												placeholder={`Tuliskan catatan untuk ${item.nama}`}
 												spellcheck="false"
-												aria-invalid={invalid}
-											></textarea>
+												aria-invalid={invalid}></textarea>
 											<small class="text-base-content/60 text-xs">
 												Kosongkan catatan dan simpan untuk menghapus.
 											</small>
@@ -362,7 +373,7 @@
 		{#each pages as pageNumber (pageNumber)}
 			<button
 				type="button"
-				class="join-item btn"
+				class="join-item btn pointer-events-auto"
 				class:btn-active={pageNumber === currentPage}
 				onclick={() => handlePageClick(pageNumber)}
 				aria-current={pageNumber === currentPage ? 'page' : undefined}

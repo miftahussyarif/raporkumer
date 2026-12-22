@@ -1,5 +1,6 @@
 import '$lib/server/load-env';
-import { applySessionCookie, ensureDefaultAdmin, resolveSession } from '$lib/server/auth';
+import { withDatabaseRequest, withDatabaseBackground } from '$lib/server/db/maintenance';
+import { applySessionCookie, resolveSession } from '$lib/server/auth';
 import db from '$lib/server/db';
 import { tableSekolah } from '$lib/server/db/schema';
 import { isSecureRequest, resolveRequestProtocol } from '$lib/server/http';
@@ -11,6 +12,35 @@ import {
 	readCombinedOriginsFromEnvAndFile,
 	normalizeOrigin as normalizeFileOrigin
 } from '$lib/server/csrf-origins';
+import { runStartupEnsures } from '$lib/server/db/ensure-bootstrap';
+import {
+	canAccessKeasramaan,
+	isAuthorizedUser,
+	resolveRoutePermission
+} from './routes/pengguna/permissions';
+import { startBellScheduler } from '$lib/server/bell-scheduler';
+
+setTimeout(() => {
+	withDatabaseBackground(() => startBellScheduler()).catch((e) => {
+		console.error('[hooks] bell scheduler failed to start:', e);
+	});
+	withDatabaseBackground(() => runStartupEnsures()).catch((e) => {
+		console.error('[hooks] startup ensures failed:', e);
+	});
+}, 1000);
+
+// Prevent crash from socket write-after-close errors
+process.on('uncaughtException', (err) => {
+	if (
+		err &&
+		(err as NodeJS.ErrnoException).code === 'EOF' &&
+		(err as NodeJS.ErrnoException).syscall === 'write'
+	) {
+		console.warn('[server] Ignored socket write EOF');
+		return;
+	}
+	console.error('[server] Uncaught exception:', err);
+});
 
 // Log combined trusted origins at startup to aid debugging in packaged prod builds.
 (async () => {
@@ -93,9 +123,19 @@ const csrfGuard: Handle = async ({ event, resolve }) => {
 	throw error(403, 'Permintaan lintas origin tidak diizinkan.');
 };
 
-const PUBLIC_ROUTE_IDS = new Set(['/login', '/logout']);
+const PUBLIC_ROUTE_IDS = new Set([
+	'/login',
+	'/logout',
+	'/tamu',
+	'/jadwal-pelajaran',
+	'/api/buku-tamu'
+]);
 
-let ensureDefaultAdminResolved = false;
+// Image endpoints exempt from the menu-permission guard. They are fetched by the
+// dashboard for every authenticated role (e.g. sekolah-overview-card), and must stay
+// reachable even for roles without `informasi_umum_sekolah`. Keep in sync with the
+// routes under /sekolah. Do NOT add page routes here — only GET-only image handlers.
+const PERMISSION_EXEMPT_PREFIXES = ['/sekolah/logo', '/sekolah/logo-dinas'];
 
 function resolveRedirectTarget(value: string | null) {
 	if (!value) return null;
@@ -105,11 +145,6 @@ function resolveRedirectTarget(value: string | null) {
 }
 
 const authGuard: Handle = async ({ event, resolve }) => {
-	if (!ensureDefaultAdminResolved) {
-		await ensureDefaultAdmin();
-		ensureDefaultAdminResolved = true;
-	}
-
 	const sessionToken = event.cookies.get(cookieNames.AUTH_SESSION);
 	const resolvedProtocol = resolveRequestProtocol(event.request, event.url);
 	const secure = isSecureRequest(event.request, event.url);
@@ -129,6 +164,7 @@ const authGuard: Handle = async ({ event, resolve }) => {
 		const resolved = await resolveSession(sessionToken);
 		if (resolved) {
 			// Expose key user fields on locals for downstream loaders/guards.
+			// expose the flag so hooks/layouts can force a password change
 			event.locals.user = {
 				id: resolved.user.id,
 				username: resolved.user.username,
@@ -136,6 +172,8 @@ const authGuard: Handle = async ({ event, resolve }) => {
 				type: resolved.user.type,
 				kelasId: resolved.user.kelasId,
 				pegawaiId: resolved.user.pegawaiId,
+				sekolahId: resolved.user.sekolahId,
+				mustChangePassword: resolved.user.mustChangePassword,
 				// preferred/assigned mata pelajaran for 'user' accounts (may be undefined)
 				mataPelajaranId:
 					(resolved.user as unknown as { mataPelajaranId?: number }).mataPelajaranId ?? null
@@ -181,17 +219,8 @@ const authGuard: Handle = async ({ event, resolve }) => {
 							throw redirect(303, `/forbidden?required=kelas_id`);
 						}
 					}
-				} else if (u.type === 'wali_asuh' && Number.isInteger(Number(u.kelasId))) {
-					// Same logic for wali_asuh
-					const allowed = Number(u.kelasId);
-					if (kelasIdNumber !== allowed) {
-						const hasAccessOther = Array.isArray(u.permissions)
-							? u.permissions.includes('kelas_pindah')
-							: false;
-						if (!hasAccessOther) {
-							throw redirect(303, `/forbidden?required=kelas_id`);
-						}
-					}
+				} else if (u.type === 'wali_asuh') {
+					// Wali_asuh is per-student, not per-class — allow access to any class
 				}
 			}
 		}
@@ -201,12 +230,41 @@ const authGuard: Handle = async ({ event, resolve }) => {
 	const isPublicRoute = !routeId || PUBLIC_ROUTE_IDS.has(routeId);
 	const isLoginPath = event.url.pathname === '/login';
 
+	// Force a password change for accounts flagged with mustChangePassword (e.g.
+	// the default Admin/Admin123 account on first login). Only /pengaturan,
+	// /sekolah/form (needed on a fresh install before any sekolah exists), and
+	// /logout are reachable until the password is replaced.
+	if (event.locals.user?.mustChangePassword) {
+		const allowed =
+			event.url.pathname === '/pengaturan' ||
+			event.url.pathname === '/sekolah/form' ||
+			// Modal sync Dapodik dirender di atas /sekolah/form (init) — ikut diizinkan.
+			event.url.pathname === '/sekolah/form/sync-dapodik' ||
+			event.url.pathname === '/logout' ||
+			// The folder picker on /pengaturan ("Pilih Folder Root Data") uses
+			// this API — without it, the fetch gets redirected to the HTML page
+			// and fails to parse JSON.
+			event.url.pathname === '/api/storage/browse' ||
+			// The "Import DB" button on /sekolah/form?init uses a fetch() with
+			// `redirect: 'error'` — a redirect here surfaces as a misleading
+			// "Failed to fetch" instead of a proper error.
+			event.url.pathname === '/api/database/import';
+		if (!allowed) {
+			throw redirect(303, '/pengaturan?force=1');
+		}
+	}
+
 	if (event.locals.user && isLoginPath) {
 		const redirectTarget = resolveRedirectTarget(event.url.searchParams.get('redirect')) ?? '/';
 		throw redirect(303, redirectTarget);
 	}
 
 	if (!event.locals.user && !isPublicRoute) {
+		// API endpoints must never redirect to the HTML login page — a client
+		// `fetch()` would follow the redirect and try to parse the page as JSON.
+		if (event.url.pathname.startsWith('/api/')) {
+			throw error(401, 'Sesi berakhir. Silakan login kembali.');
+		}
 		if (event.request.method === 'GET') {
 			const redirectTarget = resolveRedirectTarget(`${event.url.pathname}${event.url.search}`);
 			const query =
@@ -218,6 +276,27 @@ const authGuard: Handle = async ({ event, resolve }) => {
 		throw redirect(303, '/login');
 	}
 
+	// Menu-based page access: block any route that belongs to a drawer menu item
+	// when the user lacks the corresponding access permission. Admins always pass.
+	if (event.locals.user) {
+		const pathname = event.url.pathname;
+		if (
+			(pathname === '/cetak/keasramaan' || pathname.startsWith('/cetak/keasramaan/')) &&
+			!canAccessKeasramaan(event.locals.user)
+		) {
+			throw error(403, 'Akses ditolak.');
+		}
+		const isPermissionExempt = PERMISSION_EXEMPT_PREFIXES.some(
+			(p) => pathname === p || pathname.startsWith(p + '/')
+		);
+		if (!isPermissionExempt) {
+			const required = resolveRoutePermission(pathname);
+			if (required && !isAuthorizedUser([required], event.locals.user)) {
+				throw redirect(303, `/forbidden?required=${required}`);
+			}
+		}
+	}
+
 	return resolve(event);
 };
 
@@ -227,7 +306,22 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 	}
 
 	const secure = event.locals.requestIsSecure ?? false;
-	const sekolahId = Number(event.cookies.get(cookieNames.ACTIVE_SEKOLAH_ID) || '');
+	let sekolahId = Number(event.cookies.get(cookieNames.ACTIVE_SEKOLAH_ID) || '');
+
+	// Kepala sekolah is locked to their own sekolah: pin the active-sekolah cookie
+	// to the account's sekolahId so no other school can be reached (via a hand-edited
+	// cookie, the /akademik switch, or ?sekolahId= on /sekolah/form).
+	const activeUser = event.locals.user as { type?: string; sekolahId?: number } | null;
+	if (activeUser?.type === 'kepala_sekolah' && activeUser.sekolahId) {
+		if (sekolahId !== activeUser.sekolahId) {
+			event.cookies.set(cookieNames.ACTIVE_SEKOLAH_ID, String(activeUser.sekolahId), {
+				path: '/',
+				secure
+			});
+			sekolahId = activeUser.sekolahId;
+		}
+	}
+
 	if (sekolahId === event.locals.sekolah?.id && !event.locals.sekolahDirty) {
 		return resolve(event);
 	}
@@ -258,7 +352,14 @@ const cookieParser: Handle = async ({ event, resolve }) => {
 		});
 	}
 
-	if (!sekolah?.id && event.route.id != '/(informasi-umum)/sekolah/form') {
+	if (
+		!sekolah?.id &&
+		event.route.id != '/(informasi-umum)/sekolah/form' &&
+		// Modal sinkronisasi Dapodik dirender di atas /sekolah/form; tetap harus
+		// bisa dimuat saat init agar tombolnya berfungsi sebelum sekolah disimpan.
+		event.route.id != '/(informasi-umum)/sekolah/form/sync-dapodik' &&
+		event.route.id != '/api/database/import'
+	) {
 		throw redirect(303, `/sekolah/form?init`);
 	}
 
@@ -294,7 +395,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// eslint-disable-next-line @typescript-eslint/ban-ts-comment
 	// @ts-ignore -- allow adding a custom property to locals
 	event.locals.bodySizeLimit = bodySizeLimit;
-	return _composed({ event, resolve });
+	return withDatabaseRequest(async () => _composed({ event, resolve }));
 };
 
 const sqliteErrors = {
@@ -302,7 +403,15 @@ const sqliteErrors = {
 	SQLITE_CONSTRAINT_FOREIGNKEY: 'Data memiliki relasi ke data lainnya yang masih utuh'
 };
 
-export const handleError = ({ error, message, status }) => {
+export const handleError = ({
+	error,
+	message,
+	status
+}: {
+	error: unknown;
+	message: string;
+	status: number;
+}) => {
 	console.error(error);
 	if (status >= 500) {
 		// eslint-disable-next-line @typescript-eslint/no-explicit-any

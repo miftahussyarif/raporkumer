@@ -1,51 +1,47 @@
-import db from '$lib/server/db/index.js';
-import { resolveSekolahAcademicContext } from '$lib/server/db/academic';
-import { tableMurid } from '$lib/server/db/schema.js';
+import db from '$lib/server/db';
 import { computeNilaiAkhirRekap } from '$lib/server/nilai-akhir';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { buildKelasContext, fetchMuridList } from '$lib/server/route-utils';
+import { tablePegawai, tableSemester, tableTahunAjaran } from '$lib/server/db/schema';
+import { and, eq } from 'drizzle-orm';
 
 export async function load({ locals, url, depends, parent }) {
 	depends('app:cetak');
 
 	const parentData = await parent();
-	const daftarKelas = (parentData.daftarKelas ?? []) as Array<{ id: number }>;
-	const kelasAktif = (parentData.kelasAktif ?? null) as { id: number } | null;
-
-	const sekolahId = locals.sekolah?.id ?? null;
-	const academicContext = sekolahId ? await resolveSekolahAcademicContext(sekolahId) : null;
-
-	const kelasParam =
-		url.searchParams.get('kelas_id') ?? (kelasAktif ? String(kelasAktif.id) : null);
-	const kelasId =
-		kelasParam && daftarKelas.some((kelas) => kelas.id === Number(kelasParam))
-			? String(kelasParam)
-			: null;
-	const kelasIds = daftarKelas.map((kelas) => kelas.id);
+	const { sekolahId, kelasId, kelasIds, academicContext } = await buildKelasContext(
+		locals,
+		parentData,
+		url
+	);
 
 	if (!sekolahId || !kelasIds.length) {
 		return {
 			academicContext,
 			kelasId,
 			daftarMurid: [],
-			muridCount: 0
+			muridCount: 0,
+			tanggalMasuk: '',
+			tanggalBagiRaport: ''
 		};
 	}
 
-	const filter = and(
-		eq(tableMurid.sekolahId, sekolahId),
-		kelasId ? eq(tableMurid.kelasId, Number(kelasId)) : inArray(tableMurid.kelasId, kelasIds)
-	);
+	let daftarMurid = await fetchMuridList(sekolahId, kelasId, kelasIds);
 
-	const daftarMurid = await db.query.tableMurid.findMany({
-		columns: {
-			id: true,
-			nama: true,
-			nis: true,
-			nisn: true
-		},
-		where: filter,
-		orderBy: asc(tableMurid.nama)
-	});
+	const userWithType = locals.user as { type?: string; pegawaiId?: number } | null;
+	if (userWithType?.type === 'wali_asuh' && userWithType.pegawaiId) {
+		const peg = await db.query.tablePegawai.findFirst({
+			columns: { nama: true },
+			where: eq(tablePegawai.id, userWithType.pegawaiId)
+		});
+		const pegNama = peg?.nama?.trim().toLowerCase();
+		if (pegNama) {
+			daftarMurid = daftarMurid.filter(
+				(m) => (m.waliAsuhNama?.trim().toLowerCase() ?? '') === pegNama
+			);
+		} else {
+			daftarMurid = [];
+		}
+	}
 
 	let piagamRankingOptions: Array<{
 		muridId: number;
@@ -55,8 +51,7 @@ export async function load({ locals, url, depends, parent }) {
 	}> = [];
 
 	if (kelasId) {
-		const kelasIdNumber = Number(kelasId);
-		const rekap = await computeNilaiAkhirRekap({ sekolahId, kelasId: kelasIdNumber });
+		const rekap = await computeNilaiAkhirRekap({ sekolahId, kelasId: Number(kelasId) });
 		piagamRankingOptions = rekap.rows
 			.filter((row) => Number.isFinite(row.peringkat) && row.peringkat >= 1)
 			.sort((a, b) => a.peringkat - b.peringkat)
@@ -69,11 +64,33 @@ export async function load({ locals, url, depends, parent }) {
 			}));
 	}
 
+	// Default date range for jurnal mengajar
+	let tanggalMasuk = '';
+	let tanggalBagiRaport = '';
+	if (sekolahId) {
+		const activeSemester = await db
+			.select({
+				tanggalMasuk: tableSemester.tanggalMasuk,
+				tanggalBagiRaport: tableSemester.tanggalBagiRaport
+			})
+			.from(tableSemester)
+			.innerJoin(tableTahunAjaran, eq(tableSemester.tahunAjaranId, tableTahunAjaran.id))
+			.where(and(eq(tableTahunAjaran.sekolahId, sekolahId), eq(tableSemester.isAktif, true)))
+			.limit(1)
+			.then((r) => r[0]);
+		if (activeSemester) {
+			tanggalMasuk = activeSemester.tanggalMasuk ?? '';
+			tanggalBagiRaport = activeSemester.tanggalBagiRaport ?? '';
+		}
+	}
+
 	return {
 		academicContext,
 		kelasId,
 		daftarMurid,
 		muridCount: daftarMurid.length,
-		piagamRankingOptions
+		piagamRankingOptions,
+		tanggalMasuk,
+		tanggalBagiRaport
 	};
 }

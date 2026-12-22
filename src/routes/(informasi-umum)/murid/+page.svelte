@@ -21,11 +21,12 @@
 
 	let { data } = $props();
 
-	// Restrict editing for wali_asuh
+	// Restrict editing for wali_asuh and user (guru mapel)
 	const canEdit = $derived.by(() => {
 		const u = page.data.user as { type?: string } | null | undefined;
-		return u?.type !== 'wali_asuh';
+		return u?.type !== 'wali_asuh' && u?.type !== 'user';
 	});
+	// svelte-ignore state_referenced_locally
 	let searchTerm = $state(data.page.search ?? '');
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	const currentPage = $derived.by(() => data.page.currentPage ?? 1);
@@ -265,7 +266,7 @@
 
 {#if academicContext}
 	{#if academicContext.activeSemesterId}
-		<div class="alert alert-info alert-soft mb-6 flex items-center gap-3">
+		<div class="alert alert-info alert-soft mb-4 flex items-center gap-3">
 			<Icon name="info" />
 			<span>
 				Menampilkan data murid untuk
@@ -311,10 +312,10 @@
 					Hapus
 				</button>
 			{:else}
-				<div class="flex flex-row">
+				<div class="mt-2 flex max-sm:w-full sm:mt-0">
 					{#if canEdit}
 						<a
-							class="btn btn-soft mt-4 flex items-center rounded-r-none shadow-none sm:mt-0"
+							class="btn btn-soft rounded-r-none shadow-none max-sm:flex-1"
 							href="/murid/form"
 							use:modalRoute={'add-murid'}
 						>
@@ -324,7 +325,7 @@
 					{:else}
 						<button
 							type="button"
-							class="btn btn-disabled mt-4 flex items-center rounded-r-none shadow-none sm:mt-0"
+							class="btn btn-disabled rounded-r-none shadow-none max-sm:flex-1"
 							disabled
 							title="Anda tidak memiliki izin untuk menambah murid"
 						>
@@ -338,25 +339,25 @@
 							type="button"
 							tabindex="0"
 							class="btn btn-soft rounded-l-none shadow-none"
-							class:btn-disabled={!canEdit}
-							disabled={!canEdit}
-							title={!canEdit ? 'Anda tidak memiliki izin' : ''}
 						>
 							<Icon name="down" />
 						</button>
-						{#if canEdit}
-							<ul
-								tabindex="-1"
-								class="dropdown-content menu bg-base-100 rounded-box border-base-300 z-1 mt-2 w-50 border p-2 shadow-lg"
-							>
-								<li><a href="/murid/photos">Lihat Semua Foto</a></li>
+						<ul
+							tabindex="-1"
+							class="dropdown-content menu bg-base-100 rounded-box border-base-300 z-1 mt-2 w-50 border p-2 shadow-lg"
+						>
+							<li><a href="/murid/photos">Lihat Semua Foto</a></li>
+							{#if canEdit}
 								<li>
 									<button type="button" onclick={openBulkPhotoUploadModal} class="text-left">
-										Upload Semua Foto
+										Unggah Semua Foto
 									</button>
 								</li>
-							</ul>
-						{/if}
+							{/if}
+							<li>
+								<a href="/api/murid/download-excel" class="text-left"> Unduh Murid </a>
+							</li>
+						</ul>
 					</div>
 				</div>
 			{/if}
@@ -441,7 +442,7 @@
 								<td>
 									<div class="flex flex-row">
 										<a
-											class="btn btn-sm btn-soft rounded-r-none shadow-none"
+											class="btn btn-sm btn-soft pointer-events-auto rounded-r-none shadow-none"
 											href="/murid/{murid.id}"
 											use:modalRoute={'detail-murid'}
 											title="Lihat detail murid"
@@ -488,7 +489,7 @@
 		{#each pages as pageNumber (pageNumber)}
 			<button
 				type="button"
-				class="join-item btn"
+				class="join-item btn pointer-events-auto"
 				class:btn-active={pageNumber === currentPage}
 				onclick={() => handlePageClick(pageNumber)}
 				aria-current={pageNumber === currentPage ? 'page' : undefined}

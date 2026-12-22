@@ -34,20 +34,21 @@ function isXlsxMime(type: string | null | undefined) {
 }
 
 export async function load({ depends, params, parent }) {
-	// Check permission: admin, wali_kelas, wali_asuh, and users with rapor_manage can access
+	// Check permission: admin, kepala_sekolah, user, wali_kelas, wali_asuh can access
 	// Also allow 'user' type (guru mapel) since they're filtered server-side
 	const { user } = await parent();
 	const userType = (user as { type?: string } | null)?.type;
 
-	// Allow admin, wali_kelas, wali_asuh, and 'user' (guru mapel) to proceed
+	// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh to proceed
 	// wali_kelas/wali_asuh already validated by hooks.server.ts to access only their own kelas
 	if (
 		userType !== 'admin' &&
+		userType !== 'kepala_sekolah' &&
 		userType !== 'user' &&
 		userType !== 'wali_kelas' &&
 		userType !== 'wali_asuh'
 	) {
-		authority('rapor_manage');
+		authority('mata_pelajaran_intrakurikuler');
 	}
 
 	depends('app:mapel_tp-rl');
@@ -57,7 +58,7 @@ export async function load({ depends, params, parent }) {
 	await ensureAgamaMapelForClasses([mapel.kelasId]);
 	await ensurePksMapelForClasses([mapel.kelasId]);
 
-	let tujuanPembelajaran = [];
+	let tujuanPembelajaran;
 
 	let agamaOptions: Array<{
 		id: number;
@@ -236,7 +237,14 @@ export async function load({ depends, params, parent }) {
 	// view a different agama variant — redirect to their assigned local mapel.
 	// For multi-mapel users with multiple agama variants, allow access to all pages
 	// (client-side logic will handle locking when appropriate).
-	if (assignedLocalMapelId && user && user.type === 'user' && !userHasMultiAgama) {
+	const isReligionOrPksMapel = targetNames.includes(mapel.nama);
+	if (
+		assignedLocalMapelId &&
+		user &&
+		user.type === 'user' &&
+		!userHasMultiAgama &&
+		isReligionOrPksMapel
+	) {
 		const requestedId = Number(params.id);
 		if (Number.isFinite(requestedId) && requestedId !== assignedLocalMapelId) {
 			// redirect to the assigned local mapel's TP page
@@ -279,12 +287,12 @@ export async function load({ depends, params, parent }) {
 				// For multi-mapel users, client-side logic handles locking based on parent page check
 				agamaSelectDisabled: Boolean(
 					user?.type === 'user' &&
-						user?.mataPelajaranId && // Only if user has legacy single mataPelajaranId
-						assignedGlobalId &&
-						((): boolean => {
-							const name = assignedGlobalName as (typeof agamaMapelNames)[number] | undefined;
-							return Boolean(name && agamaMapelNames.includes(name));
-						})()
+					user?.mataPelajaranId && // Only if user has legacy single mataPelajaranId
+					assignedGlobalId &&
+					((): boolean => {
+						const name = assignedGlobalName as (typeof agamaMapelNames)[number] | undefined;
+						return Boolean(name && agamaMapelNames.includes(name));
+					})()
 				),
 				lockedAgamaSelectionId: assignedLocalMapelId ?? assignedGlobalId,
 				meta: { title: `Tujuan Pembelajaran - ${assignedLocal.name}` }
@@ -300,12 +308,12 @@ export async function load({ depends, params, parent }) {
 
 	const agamaSelectDisabledValue = Boolean(
 		user?.type === 'user' &&
-			user?.mataPelajaranId && // Only if user has legacy single mataPelajaranId
-			assignedGlobalId &&
-			((): boolean => {
-				const name = assignedGlobalName as (typeof agamaMapelNames)[number] | undefined;
-				return Boolean(name && agamaMapelNames.includes(name));
-			})()
+		user?.mataPelajaranId && // Only if user has legacy single mataPelajaranId
+		assignedGlobalId &&
+		((): boolean => {
+			const name = assignedGlobalName as (typeof agamaMapelNames)[number] | undefined;
+			return Boolean(name && agamaMapelNames.includes(name));
+		})()
 	);
 
 	return {
@@ -324,15 +332,16 @@ export async function load({ depends, params, parent }) {
 
 export const actions = {
 	async save({ params, request, locals }) {
-		// Allow admin, wali_kelas, wali_asuh, rapor_manage permission holders, and guru mapel
+		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
 			userType !== 'wali_kelas' &&
 			userType !== 'wali_asuh'
 		) {
-			authority('rapor_manage');
+			authority('mata_pelajaran_intrakurikuler');
 		}
 
 		const formData = await request.formData();
@@ -411,48 +420,156 @@ export const actions = {
 			return { message: `Tidak ada perubahan pada tujuan pembelajaran` };
 		}
 
-		if (toUpdate.length > 0) {
-			await Promise.all(
-				toUpdate.map((entry) =>
-					entry.id
-						? db
-								.update(tableTujuanPembelajaran)
-								.set({ lingkupMateri, deskripsi: entry.deskripsi, mataPelajaranId })
-								.where(eq(tableTujuanPembelajaran.id, entry.id))
-						: Promise.resolve()
-				)
-			);
-		}
+		await db.transaction(async (tx) => {
+			if (toUpdate.length > 0) {
+				await Promise.all(
+					toUpdate.map((entry) =>
+						entry.id
+							? tx
+									.update(tableTujuanPembelajaran)
+									.set({ lingkupMateri, deskripsi: entry.deskripsi, mataPelajaranId })
+									.where(eq(tableTujuanPembelajaran.id, entry.id))
+							: Promise.resolve()
+					)
+				);
+			}
 
-		if (toInsert.length > 0) {
-			await db.insert(tableTujuanPembelajaran).values(
-				toInsert.map((entry) => ({
-					lingkupMateri,
-					deskripsi: entry.deskripsi,
-					mataPelajaranId
-				}))
-			);
-		}
+			if (toInsert.length > 0) {
+				await tx.insert(tableTujuanPembelajaran).values(
+					toInsert.map((entry) => ({
+						lingkupMateri,
+						deskripsi: entry.deskripsi,
+						mataPelajaranId
+					}))
+				);
+			}
 
-		if (toDeleteIds.length > 0) {
-			await db
-				.delete(tableTujuanPembelajaran)
-				.where(inArray(tableTujuanPembelajaran.id, toDeleteIds));
-		}
+			if (toDeleteIds.length > 0) {
+				await tx
+					.delete(tableTujuanPembelajaran)
+					.where(inArray(tableTujuanPembelajaran.id, toDeleteIds));
+			}
+		});
 
 		return { message: `Tujuan pembelajaran berhasil diperbarui` };
 	},
 
-	async delete({ request, locals }) {
-		// Allow admin, wali_kelas, wali_asuh, rapor_manage permission holders, and guru mapel
+	async aigenerate({ params, request, locals }) {
+		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
 			userType !== 'wali_kelas' &&
 			userType !== 'wali_asuh'
 		) {
-			authority('rapor_manage');
+			authority('mata_pelajaran_intrakurikuler');
+		}
+
+		const mataPelajaranId = Number(params.id);
+		if (!Number.isFinite(mataPelajaranId)) {
+			return fail(400, { fail: 'Mata pelajaran tidak valid.' });
+		}
+
+		const formData = await request.formData();
+		const payload = unflattenFormData<{
+			groups?: Record<
+				string,
+				{ lingkupMateri?: string; deskripsi?: string | Record<string, string> }
+			>;
+		}>(formData);
+
+		const rawGroups = payload.groups ? Object.values(payload.groups) : [];
+		const groups = rawGroups
+			.map((group) => {
+				const lingkupMateri = (group.lingkupMateri ?? '').trim();
+				const rawDeskripsi = group.deskripsi;
+				const deskripsi = Array.isArray(rawDeskripsi)
+					? rawDeskripsi
+					: typeof rawDeskripsi === 'string'
+						? [rawDeskripsi]
+						: Object.values(rawDeskripsi ?? {});
+				return {
+					lingkupMateri,
+					deskripsi: deskripsi
+						.map((entry) => normalizeCell(entry))
+						.filter((entry) => entry.length > 0)
+				};
+			})
+			.filter((group) => group.lingkupMateri.length > 0 && group.deskripsi.length > 0);
+
+		if (groups.length === 0) {
+			return fail(400, { fail: 'Tidak ada lingkup materi yang dapat disimpan.' });
+		}
+
+		const existingEntries = await db.query.tableTujuanPembelajaran.findMany({
+			columns: { lingkupMateri: true, deskripsi: true },
+			where: eq(tableTujuanPembelajaran.mataPelajaranId, mataPelajaranId)
+		});
+
+		const existingKeys = new Set(
+			existingEntries.map(
+				(entry) =>
+					`${normalizeCell(entry.lingkupMateri).toLowerCase()}::${normalizeCell(entry.deskripsi).toLowerCase()}`
+			)
+		);
+
+		const toInsert: Array<{ lingkupMateri: string; deskripsi: string; mataPelajaranId: number }> =
+			[];
+		let duplicateCount = 0;
+		let longEntryCount = 0;
+
+		for (const group of groups) {
+			for (const deskripsi of group.deskripsi) {
+				const key = `${group.lingkupMateri.toLowerCase()}::${deskripsi.toLowerCase()}`;
+				if (existingKeys.has(key)) {
+					duplicateCount += 1;
+					continue;
+				}
+				existingKeys.add(key);
+				if (deskripsi.length > 95) {
+					longEntryCount += 1;
+				}
+				toInsert.push({
+					lingkupMateri: group.lingkupMateri,
+					deskripsi,
+					mataPelajaranId
+				});
+			}
+		}
+
+		if (toInsert.length === 0) {
+			return {
+				message:
+					duplicateCount > 0
+						? 'Semua tujuan pembelajaran hasil generate sudah tersedia.'
+						: 'Tidak ada tujuan pembelajaran baru yang ditemukan.',
+				longEntryCount
+			};
+		}
+
+		await db.insert(tableTujuanPembelajaran).values(toInsert);
+
+		const parts = [`Berhasil menambahkan ${toInsert.length} tujuan pembelajaran.`];
+		if (duplicateCount > 0) {
+			parts.push(`${duplicateCount} data diabaikan karena sudah ada.`);
+		}
+
+		return { message: parts.join(' '), longEntryCount };
+	},
+
+	async delete({ request, locals }) {
+		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
+		const userType = (locals.user as { type?: string } | null)?.type;
+		if (
+			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
+			userType !== 'user' &&
+			userType !== 'wali_kelas' &&
+			userType !== 'wali_asuh'
+		) {
+			authority('mata_pelajaran_intrakurikuler');
 		}
 
 		const formData = await request.formData();
@@ -476,15 +593,16 @@ export const actions = {
 		request: Request;
 		locals: App.Locals;
 	}) {
-		// Allow admin, wali_kelas, wali_asuh, rapor_manage permission holders, and guru mapel
+		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
 			userType !== 'wali_kelas' &&
 			userType !== 'wali_asuh'
 		) {
-			authority('rapor_manage');
+			authority('mata_pelajaran_intrakurikuler');
 		}
 
 		const mataPelajaranId = Number(params.id);
@@ -531,26 +649,28 @@ export const actions = {
 		// Update bobot for each lingkupMateri group
 		// Key format from client: "lingkupMateri::id1-id2" (from groupKey function)
 		let updateCount = 0;
-		for (const [key, value] of Object.entries(bobotMap)) {
-			// Extract lingkupMateri from group key (everything before ::)
-			const lingkupMateri = key.split('::')[0]?.trim() ?? '';
-			const tpGroup = groupMap.get(lingkupMateri.toLowerCase());
-			if (!tpGroup || tpGroup.length === 0) continue;
+		await db.transaction(async (tx) => {
+			for (const [key, value] of Object.entries(bobotMap)) {
+				// Extract lingkupMateri from group key (everything before ::)
+				const lingkupMateri = key.split('::')[0]?.trim() ?? '';
+				const tpGroup = groupMap.get(lingkupMateri.toLowerCase());
+				if (!tpGroup || tpGroup.length === 0) continue;
 
-			const bobotValue = Number(value);
-			if (!Number.isFinite(bobotValue) || bobotValue < 0) continue;
+				const bobotValue = Number(value);
+				if (!Number.isFinite(bobotValue) || bobotValue < 0) continue;
 
-			// Update all TP in this group with the same bobot
-			for (const tp of tpGroup) {
-				if (tp.bobot !== bobotValue) {
-					await db
-						.update(tableTujuanPembelajaran)
-						.set({ bobot: bobotValue })
-						.where(eq(tableTujuanPembelajaran.id, tp.id));
-					updateCount++;
+				// Update all TP in this group with the same bobot
+				for (const tp of tpGroup) {
+					if (tp.bobot !== bobotValue) {
+						await tx
+							.update(tableTujuanPembelajaran)
+							.set({ bobot: bobotValue })
+							.where(eq(tableTujuanPembelajaran.id, tp.id));
+						updateCount++;
+					}
 				}
 			}
-		}
+		});
 
 		return {
 			message: updateCount > 0 ? 'Bobot berhasil disimpan.' : 'Tidak ada perubahan pada bobot.'
@@ -558,15 +678,16 @@ export const actions = {
 	},
 
 	async import({ params, request, locals }) {
-		// Allow admin, wali_kelas, wali_asuh, rapor_manage permission holders, and guru mapel
+		// Allow admin, kepala_sekolah, user, wali_kelas, wali_asuh; others need permission
 		const userType = (locals.user as { type?: string } | null)?.type;
 		if (
 			userType !== 'admin' &&
+			userType !== 'kepala_sekolah' &&
 			userType !== 'user' &&
 			userType !== 'wali_kelas' &&
 			userType !== 'wali_asuh'
 		) {
-			authority('rapor_manage');
+			authority('mata_pelajaran_intrakurikuler');
 		}
 
 		const mataPelajaranId = Number(params.id);
@@ -679,6 +800,7 @@ export const actions = {
 		const toInsert: Array<{ lingkupMateri: string; deskripsi: string; mataPelajaranId: number }> =
 			[];
 		let duplicateCount = 0;
+		let longEntryCount = 0;
 
 		for (const group of cleanedGroups) {
 			const normalizedLingkup = normalizeCell(group.lingkupMateri);
@@ -690,6 +812,9 @@ export const actions = {
 					continue;
 				}
 				existingKeys.add(key);
+				if (normalizedDeskripsi.length > 95) {
+					longEntryCount += 1;
+				}
 				toInsert.push({
 					lingkupMateri: normalizedLingkup,
 					deskripsi: normalizedDeskripsi,
@@ -714,6 +839,6 @@ export const actions = {
 			parts.push(`${duplicateCount} data diabaikan karena sudah ada.`);
 		}
 
-		return { message: parts.join(' ') };
+		return { message: parts.join(' '), longEntryCount };
 	}
 };

@@ -1,5 +1,15 @@
 import { relations } from 'drizzle-orm';
-import { blob, index, int, real, sqliteTable, text, unique } from 'drizzle-orm/sqlite-core';
+import {
+	blob,
+	index,
+	int,
+	real,
+	sqliteTable,
+	text,
+	unique,
+	uniqueIndex,
+	type AnySQLiteColumn
+} from 'drizzle-orm/sqlite-core';
 
 const audit = {
 	createdAt: text()
@@ -17,19 +27,46 @@ export const tableAuthUser = sqliteTable(
 		passwordHash: text().notNull(),
 		passwordSalt: text().notNull(),
 		passwordUpdatedAt: text(),
+		// Sementara true saat akun masih memakai kata sandi default (mis. Admin/Admin123).
+		// Login dipaksa untuk mengganti sandi lewat /pengaturan sebelum akses lain.
+		mustChangePassword: int({ mode: 'boolean' }).default(false).notNull(),
 		permissions: text({ mode: 'json' }).notNull().default('[]').$type<UserPermission[]>(),
-		// tipe user: admin (penuh), wali_kelas (terbatas ke kelas_id), wali_asuh (terbatas ke keasramaan), atau user (default/other)
-		type: text({ enum: ['admin', 'wali_kelas', 'wali_asuh', 'user'] })
+		// tipe user: admin (penuh), kepala_sekolah (penuh, per sekolah aktif), wali_kelas (terbatas ke kelas_id), wali_asuh (terbatas ke keasramaan), wali_asrama (terbatas ke kelas yang diampunya + keasramaan), atau user (default/other)
+		type: text({
+			enum: ['admin', 'kepala_sekolah', 'wali_kelas', 'wali_asuh', 'wali_asrama', 'user']
+		})
 			.notNull()
 			.default('admin'),
 		// optional: directly associate a user to a sekolah so login can pick it reliably
-		sekolahId: int().references(() => tableSekolah.id),
+		sekolahId: int().references((): AnySQLiteColumn => tableSekolah.id),
 		// referensi opsional ke pegawai (nama wali kelas disimpan di tablePegawai)
 		pegawaiId: int().references(() => tablePegawai.id),
 		// untuk wali_kelas kita bisa menyimpan kelas_id yang diijinkan
 		kelasId: int().references(() => tableKelas.id),
 		// untuk akun tipe 'user' kita simpan pilihan mata pelajaran yang diassign saat pembuatan akun
 		mataPelajaranId: int().references(() => tableMataPelajaran.id),
+		// Kunci API AI pribadi (wali_kelas/wali_asuh). Server-side only — jangan
+		// pernah ikut payload locals.user; klien hanya melihat versi ter-mask.
+		aiApiKey: text(),
+		aiModel: text(),
+		aiBaseUrl: text(),
+		// Profil pribadi pengguna (diisi via /pengaturan/profil)
+		namaLengkap: text(),
+		tempatLahir: text(),
+		tanggalLahir: text(),
+		jenisKelamin: text({ enum: ['L', 'P'] }),
+		ijazah: text(),
+		tahunIjazah: int(),
+		statusKepegawaian: text({
+			enum: ['CPNS', 'PNS', 'PPPK', 'Honor Pemda', 'Honorer Sekolah']
+		}),
+		golongan: text(),
+		jabatan: text(),
+		pangkat: text(),
+		tanggalPangkat: text(),
+		tanggalDiangkat: text(),
+		tanggalBekerja: text(),
+		tanggalGajiBerkala: text(),
 		...audit
 	},
 	(table) => [unique().on(table.usernameNormalized)]
@@ -66,6 +103,12 @@ export const tablePegawai = sqliteTable('pegawai', {
 	id: int().primaryKey({ autoIncrement: true }),
 	nama: text().notNull(),
 	nip: text().notNull(),
+	// Sekolah pemilik pegawai (null utk placeholder/belum ditetapkan). Dipakai
+	// dapodik sync utk memisahkan data GTK antar sekolah.
+	sekolahId: int().references(() => tableSekolah.id),
+	// Referensi Dapodik
+	dapodikPtkId: text(),
+	nuptk: text(),
 	...audit
 });
 
@@ -87,9 +130,11 @@ export const tableSekolah = sqliteTable('sekolah', {
 	website: text(),
 	email: text().notNull(),
 	kepalaSekolahId: int()
-		.references(() => tablePegawai.id)
+		.references((): AnySQLiteColumn => tablePegawai.id)
 		.notNull(),
 	lokasiTandaTangan: text(),
+	// Referensi Dapodik
+	dapodikSekolahId: text(),
 	// Naungan (organisasi pengelola sekolah)
 	naungan: text({ enum: ['kemendikbud', 'kemsos', 'kemenag'] })
 		.default('kemendikbud')
@@ -98,6 +143,9 @@ export const tableSekolah = sqliteTable('sekolah', {
 	sumatifBobotLingkup: int().default(60).notNull(),
 	sumatifBobotSts: int().default(20).notNull(),
 	sumatifBobotSas: int().default(20).notNull(),
+	// Rapor Tengah Semester weight distribution: lingkup 70%, STS 30%
+	sumatifBobotRtsLingkup: int().default(70).notNull(),
+	sumatifBobotRtsSts: int().default(30).notNull(),
 	// Rapor: kriteria intrakurikuler (batas atas untuk kategori Cukup / Baik)
 	raporKriteriaCukup: int().default(85).notNull(),
 	raporKriteriaBaik: int().default(95).notNull(),
@@ -135,6 +183,8 @@ export const tableTahunAjaran = sqliteTable(
 		tanggalMulai: text(),
 		tanggalSelesai: text(),
 		isAktif: int({ mode: 'boolean' }).default(false).notNull(),
+		// Referensi Dapodik (tahun_ajaran_id, mis. '2025')
+		dapodikTahunAjaranId: text(),
 		...audit
 	},
 	(table) => [unique().on(table.sekolahId, table.nama)]
@@ -152,7 +202,10 @@ export const tableSemester = sqliteTable(
 		tanggalMulai: text(),
 		tanggalSelesai: text(),
 		tanggalBagiRaport: text(),
+		tanggalMasuk: text(),
 		isAktif: int({ mode: 'boolean' }).default(false).notNull(),
+		// Referensi Dapodik (semester_id, mis. '20251')
+		dapodikSemesterId: text(),
 		...audit
 	},
 	(table) => [unique().on(table.tahunAjaranId, table.tipe)]
@@ -176,6 +229,11 @@ export const tableKelas = sqliteTable(
 		waliKelasId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
 		waliAsramaId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
 		waliAsuhId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
+		// Per-class rapor criteria. NULL = fall back to school-level values.
+		raporKriteriaCukup: int(),
+		raporKriteriaBaik: int(),
+		// Referensi Dapodik (rombongan_belajar_id jenis_rombel 1, UUID)
+		dapodikRombonganBelajarId: text(),
 		...audit
 	},
 	(table) => [unique().on(table.sekolahId, table.semesterId, table.nama)]
@@ -202,7 +260,8 @@ export const tableSekolahRelations = relations(tableSekolah, ({ one, many }) => 
 	}),
 	tahunAjaran: many(tableTahunAjaran),
 	tasks: many(tableTasks),
-	featureUnlocks: many(tableFeatureUnlock)
+	featureUnlocks: many(tableFeatureUnlock),
+	presensiSettings: one(tablePresensiSettings)
 }));
 
 export const tableFeatureUnlockRelations = relations(tableFeatureUnlock, ({ one }) => ({
@@ -267,6 +326,23 @@ export const tableAuthSessionRelations = relations(tableAuthSession, ({ one }) =
 	})
 }));
 
+export const tableLoginAttempt = sqliteTable(
+	'login_attempt',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		// username normalized (lowercase); NULL saat percobaan tanpa username
+		username: text(),
+		ipAddress: text().notNull(),
+		succeeded: int({ mode: 'boolean' }).default(false).notNull(),
+		...audit
+	},
+	(table) => [
+		index('login_attempt_username_idx').on(table.username),
+		index('login_attempt_ip_idx').on(table.ipAddress),
+		index('login_attempt_created_idx').on(table.createdAt)
+	]
+);
+
 export const tableKelasRelations = relations(tableKelas, ({ one, many }) => ({
 	sekolah: one(tableSekolah, { fields: [tableKelas.sekolahId], references: [tableSekolah.id] }),
 	tahunAjaran: one(tableTahunAjaran, {
@@ -329,6 +405,14 @@ export const tableMurid = sqliteTable(
 		waliId: int().references(() => tableWaliMurid.id),
 		// optional: path/filename (or url) ke foto murid
 		foto: text(),
+		// wali asuh (nama + nip) per murid, bukan per kelas
+		waliAsuhNama: text(),
+		waliAsuhNip: text(),
+		// Referensi Dapodik
+		dapodikPesertaDidikId: text(),
+		dapodikAnggotaRombelId: text(),
+		nik: text(),
+		anakKe: int(),
 		...audit
 	},
 	(t) => [unique().on(t.sekolahId, t.semesterId, t.nis)]
@@ -377,7 +461,13 @@ export const tableMuridRelations = relations(tableMurid, ({ one, many }) => ({
 		fields: [tableMurid.id],
 		references: [tableCatatanWaliKelas.muridId]
 	}),
-	muridMataPelajaran: many(tableMuridMataPelajaran)
+	keputusan: one(tableKeputusanMurid, {
+		fields: [tableMurid.id],
+		references: [tableKeputusanMurid.muridId]
+	}),
+	muridMataPelajaran: many(tableMuridMataPelajaran),
+	absensi: many(tableAbsensi),
+	ketidakhadiranHarian: many(tableKetidakhadiranHarian)
 }));
 
 export const tableCatatanWaliKelasRelations = relations(tableCatatanWaliKelas, ({ one }) => ({
@@ -390,6 +480,26 @@ export const tableCatatanWaliKelasRelations = relations(tableCatatanWaliKelas, (
 export const tableKehadiranMuridRelations = relations(tableKehadiranMurid, ({ one }) => ({
 	murid: one(tableMurid, {
 		fields: [tableKehadiranMurid.muridId],
+		references: [tableMurid.id]
+	})
+}));
+
+export const tableKeputusanMurid = sqliteTable(
+	'keputusan_murid',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		naik: int({ mode: 'boolean' }).default(true).notNull(),
+		...audit
+	},
+	(table) => [unique().on(table.muridId), index('keputusan_murid_murid_idx').on(table.muridId)]
+);
+
+export const tableKeputusanMuridRelations = relations(tableKeputusanMurid, ({ one }) => ({
+	murid: one(tableMurid, {
+		fields: [tableKeputusanMurid.muridId],
 		references: [tableMurid.id]
 	})
 }));
@@ -444,10 +554,23 @@ export const tableMataPelajaran = sqliteTable(
 			.references(() => tableKelas.id)
 			.notNull(),
 		nama: text().notNull(),
+		// Nama lokal tampilan (mis. nama mapel lokal Dapodik). NULL = pakai `nama`.
+		namaLokal: text(),
 		// optional short code for subjects (e.g. PAPB for Pendidikan Agama dan Budi Pekerti)
 		kode: text(),
 		kkm: int().notNull().default(0),
-		jenis: text({ enum: ['wajib', 'pilihan', 'mulok', 'kejuruan'] }).notNull(),
+		jenis: text({
+			enum: ['belum_dipetakan', 'wajib', 'pilihan', 'mulok', 'kejuruan', 'pemberdayaan']
+		}).notNull(),
+		// Guru pengampu (hasil sinkronisasi pembelajaran Dapodik)
+		pengampuId: int().references(() => tablePegawai.id, { onDelete: 'set null' }),
+		// Nomor urut tampil mapel (tabel intrakurikuler & cetak rapor). NULL = belum diatur → tampil terakhir.
+		urutan: int(),
+		// Referensi Dapodik
+		dapodikPembelajaranId: text(),
+		dapodikMataPelajaranId: text(),
+		// Pembelajaran induk pilihan (Sub Pembelajaran) saat kirim matev ke Dapodik.
+		dapodikIndukPembelajaranId: text(),
 		...audit
 	},
 	(table) => [unique().on(table.kelasId, table.nama)]
@@ -482,6 +605,7 @@ export const tableAsesmenSumatif = sqliteTable(
 		sasNonTes: real(),
 		sas: real(),
 		nilaiAkhir: real(),
+		nilaiAkhirRts: real(),
 		...audit
 	},
 	(table) => [
@@ -542,6 +666,10 @@ export const tableMataPelajaranRelations = relations(tableMataPelajaran, ({ one,
 	asesmenSumatif: many(tableAsesmenSumatif),
 	asesmenSumatifTujuan: many(tableAsesmenSumatifTujuan),
 	kelas: one(tableKelas, { fields: [tableMataPelajaran.kelasId], references: [tableKelas.id] }),
+	pengampu: one(tablePegawai, {
+		fields: [tableMataPelajaran.pengampuId],
+		references: [tablePegawai.id]
+	}),
 	// many-to-many: mata pelajaran bisa diajar oleh multiple guru
 	authUsers: many(tableAuthUserMataPelajaran),
 	muridMataPelajaran: many(tableMuridMataPelajaran)
@@ -825,6 +953,45 @@ export const tableAsesmenKokurikulerRelations = relations(tableAsesmenKokurikule
 	})
 }));
 
+export const tablePresensiSettings = sqliteTable(
+	'presensi_settings',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		tahunAjaranId: int()
+			.references(() => tableTahunAjaran.id, { onDelete: 'cascade' })
+			.notNull(),
+		jamMasuk: text().notNull().default('07:30'),
+		jamPulang: text().notNull().default('15:00'),
+		hariSekolah: int().notNull().default(6),
+		hariSekolahCustom: text(),
+		tipePresensi: text({ enum: ['masuk_pulang', 'masuk_saja', 'awal_mapel', 'awal_akhir_mapel'] })
+			.notNull()
+			.default('masuk_pulang'),
+		liburNasional: text().notNull().default('[]'),
+		liburSemester: text().notNull().default('[]'),
+		jenisPresensi: text({ enum: ['wali_kelas_saja', 'tiap_mapel'] })
+			.notNull()
+			.default('wali_kelas_saja'),
+		presensiGuruEnabled: int({ mode: 'boolean' }).notNull().default(true),
+		...audit
+	},
+	(table) => [unique().on(table.sekolahId, table.tahunAjaranId)]
+);
+
+export const tablePresensiSettingsRelations = relations(tablePresensiSettings, ({ one }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tablePresensiSettings.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	tahunAjaran: one(tableTahunAjaran, {
+		fields: [tablePresensiSettings.tahunAjaranId],
+		references: [tableTahunAjaran.id]
+	})
+}));
+
 export const tableKeasramaan = sqliteTable(
 	'keasramaan',
 	{
@@ -923,3 +1090,571 @@ export const tableAsesmenKeasramaanRelations = relations(tableAsesmenKeasramaan,
 		references: [tableKeasramaanTujuan.id]
 	})
 }));
+
+export const tableAbsensi = sqliteTable(
+	'absensi',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		mataPelajaranId: int().references(() => tableMataPelajaran.id, { onDelete: 'set null' }),
+		waktu: text().notNull(),
+		...audit
+	},
+	(table) => [index('absensi_murid_waktu_idx').on(table.muridId, table.waktu)]
+);
+
+export const tableAbsensiRelations = relations(tableAbsensi, ({ one }) => ({
+	murid: one(tableMurid, {
+		fields: [tableAbsensi.muridId],
+		references: [tableMurid.id]
+	})
+}));
+
+export const tableKetidakhadiranHarian = sqliteTable(
+	'ketidakhadiran_harian',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		tanggal: text().notNull(),
+		mataPelajaranId: int().references(() => tableMataPelajaran.id, { onDelete: 'set null' }),
+		keterangan: text(),
+		keteranganPulang: text(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('ketidakhadiran_murid_tanggal_mapel_idx').on(
+			table.muridId,
+			table.tanggal,
+			table.mataPelajaranId
+		)
+	]
+);
+
+export const tableKetidakhadiranHarianRelations = relations(
+	tableKetidakhadiranHarian,
+	({ one }) => ({
+		murid: one(tableMurid, {
+			fields: [tableKetidakhadiranHarian.muridId],
+			references: [tableMurid.id]
+		})
+	})
+);
+
+export const tableKetidakhadiranRapor = sqliteTable(
+	'ketidakhadiran_rapor',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		muridId: int()
+			.references(() => tableMurid.id, { onDelete: 'cascade' })
+			.notNull(),
+		semesterId: int()
+			.references(() => tableSemester.id, { onDelete: 'cascade' })
+			.notNull(),
+		sakit: int(),
+		izin: int(),
+		alfa: int(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('ketidakhadiran_rapor_murid_semester_idx').on(table.muridId, table.semesterId)
+	]
+);
+
+export const tableKetidakhadiranRaporRelations = relations(tableKetidakhadiranRapor, ({ one }) => ({
+	murid: one(tableMurid, {
+		fields: [tableKetidakhadiranRapor.muridId],
+		references: [tableMurid.id]
+	}),
+	semester: one(tableSemester, {
+		fields: [tableKetidakhadiranRapor.semesterId],
+		references: [tableSemester.id]
+	})
+}));
+
+export const tableBellSettings = sqliteTable(
+	'bell_settings',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.notNull()
+			.references(() => tableSekolah.id),
+		jamPelajaranMenit: int().notNull().default(35),
+		durasiIstirahat: int().notNull().default(30),
+		durasiUpacara: int().notNull().default(70),
+		jamMulai: text().notNull().default('07:00'),
+		isActive: int().notNull().default(0),
+		...audit
+	},
+	(table) => [uniqueIndex('bell_settings_sekolah_idx').on(table.sekolahId)]
+);
+
+export const tableKegiatanCustom = sqliteTable(
+	'kegiatan_custom',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.notNull()
+			.references(() => tableSekolah.id),
+		nama: text().notNull(),
+		kode: text().notNull(),
+		durasi: int(),
+		soundFileName: text(),
+		soundMimeType: text(),
+		...audit
+	},
+	(table) => [uniqueIndex('kegiatan_custom_sekolah_kode_idx').on(table.sekolahId, table.kode)]
+);
+
+export const tableBellSounds = sqliteTable(
+	'bell_sounds',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.notNull()
+			.references(() => tableSekolah.id),
+		tipe: text().notNull(),
+		fileName: text().notNull(),
+		mimeType: text().notNull().default('audio/mpeg'),
+		ttsMessage: text(),
+		...audit
+	},
+	(table) => [uniqueIndex('bell_sounds_sekolah_tipe_idx').on(table.sekolahId, table.tipe)]
+);
+
+export const tableUserFavorites = sqliteTable(
+	'user_favorites',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		userId: int()
+			.references(() => tableAuthUser.id, { onDelete: 'cascade' })
+			.notNull(),
+		path: text().notNull(),
+		title: text().notNull(),
+		...audit
+	},
+	(table) => [
+		unique().on(table.userId, table.path),
+		index('user_favorites_user_idx').on(table.userId)
+	]
+);
+
+export const tableUserFavoritesRelations = relations(tableUserFavorites, ({ one }) => ({
+	user: one(tableAuthUser, {
+		fields: [tableUserFavorites.userId],
+		references: [tableAuthUser.id]
+	})
+}));
+
+export const tableJurnalMengajar = sqliteTable(
+	'jurnal_mengajar',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		authUserId: int()
+			.references(() => tableAuthUser.id, { onDelete: 'cascade' })
+			.notNull(),
+		kelasId: int()
+			.references(() => tableKelas.id, { onDelete: 'cascade' })
+			.notNull(),
+		mataPelajaranId: int()
+			.references(() => tableMataPelajaran.id, { onDelete: 'cascade' })
+			.notNull(),
+		tanggal: text().notNull(),
+		jamPelajaran: text().notNull(),
+		lingkupMateri: text().notNull(),
+		tujuanPembelajaranId: int().references(() => tableTujuanPembelajaran.id, {
+			onDelete: 'set null'
+		}),
+		catatan: text(),
+		...audit
+	},
+	(table) => [index('jurnal_mengajar_auth_user_idx').on(table.authUserId)]
+);
+
+export const tableJurnalMengajarRelations = relations(tableJurnalMengajar, ({ one }) => ({
+	authUser: one(tableAuthUser, {
+		fields: [tableJurnalMengajar.authUserId],
+		references: [tableAuthUser.id]
+	}),
+	kelas: one(tableKelas, {
+		fields: [tableJurnalMengajar.kelasId],
+		references: [tableKelas.id]
+	}),
+	mataPelajaran: one(tableMataPelajaran, {
+		fields: [tableJurnalMengajar.mataPelajaranId],
+		references: [tableMataPelajaran.id]
+	}),
+	tujuanPembelajaran: one(tableTujuanPembelajaran, {
+		fields: [tableJurnalMengajar.tujuanPembelajaranId],
+		references: [tableTujuanPembelajaran.id]
+	})
+}));
+
+export const tableJadwalPelajaran = sqliteTable(
+	'jadwal_pelajaran',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.notNull()
+			.references(() => tableSekolah.id),
+		hari: text().notNull(),
+		jamKe: int().notNull(),
+		kodeKegiatan: text().notNull(),
+		kelasId: int()
+			.notNull()
+			.references(() => tableKelas.id),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('jadwal_pelajaran_uniq_idx').on(
+			table.sekolahId,
+			table.hari,
+			table.jamKe,
+			table.kelasId
+		)
+	]
+);
+
+export const tablePresensiGuru = sqliteTable(
+	'presensi_guru',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		tahunAjaranId: int()
+			.references(() => tableTahunAjaran.id, { onDelete: 'cascade' })
+			.notNull(),
+		semesterId: int()
+			.references(() => tableSemester.id, { onDelete: 'cascade' })
+			.notNull(),
+		authUserId: int()
+			.references(() => tableAuthUser.id, { onDelete: 'cascade' })
+			.notNull(),
+		tanggal: text().notNull(),
+		status: text({ enum: ['hadir', 'izin', 'sakit', 'dinas_luar', 'cuti'] }).notNull(),
+		// ISO timestamp saat presensi dicatat
+		waktu: text()
+			.$defaultFn(() => new Date().toISOString())
+			.notNull(),
+		tandaTangan: text(),
+		keterangan: text(),
+		...audit
+	},
+	(table) => [
+		uniqueIndex('presensi_guru_sekolah_user_tanggal_idx').on(
+			table.sekolahId,
+			table.authUserId,
+			table.tanggal
+		),
+		index('presensi_guru_sekolah_tanggal_idx').on(table.sekolahId, table.tanggal)
+	]
+);
+
+export const tablePresensiGuruRelations = relations(tablePresensiGuru, ({ one }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tablePresensiGuru.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	tahunAjaran: one(tableTahunAjaran, {
+		fields: [tablePresensiGuru.tahunAjaranId],
+		references: [tableTahunAjaran.id]
+	}),
+	semester: one(tableSemester, {
+		fields: [tablePresensiGuru.semesterId],
+		references: [tableSemester.id]
+	}),
+	authUser: one(tableAuthUser, {
+		fields: [tablePresensiGuru.authUserId],
+		references: [tableAuthUser.id]
+	})
+}));
+
+export const tableBukuTamu = sqliteTable(
+	'buku_tamu',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		tahunAjaranId: int().references(() => tableTahunAjaran.id, { onDelete: 'set null' }),
+		semesterId: int().references(() => tableSemester.id, { onDelete: 'set null' }),
+		nama: text().notNull(),
+		asalInstansi: text().notNull(),
+		nip: text(),
+		keperluan: text().notNull(),
+		pesanKesan: text(),
+		tandaTangan: text(),
+		...audit
+	},
+	(table) => [
+		index('buku_tamu_sekolah_idx').on(table.sekolahId),
+		index('buku_tamu_tanggal_idx').on(table.createdAt)
+	]
+);
+
+export const tableBukuTamuSettings = sqliteTable(
+	'buku_tamu_settings',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		// ponytail: plaintext on purpose — the guest-book gate is low-sensitivity and the
+		// admin UI must display the active passkey. Upgrade path: encrypt at rest (or show
+		// once at save) if the threat model changes.
+		passkey: text(),
+		passkeyHash: text(),
+		passkeySalt: text(),
+		unlockToken: text(),
+		...audit
+	},
+	(table) => [unique().on(table.sekolahId)]
+);
+
+// Global AI settings (single row, not per-sekolah). Admin/kepala_sekolah set the
+// Gemini API key via /pengaturan; the key is read server-side only, never sent to the client.
+export const tableAiSettings = sqliteTable('ai_settings', {
+	id: int().primaryKey({ autoIncrement: true }),
+	provider: text({ enum: ['gemini'] })
+		.default('gemini')
+		.notNull(),
+	apiKey: text().notNull(),
+	model: text().default('gemini-3.6-flash').notNull(),
+	baseUrl: text(),
+	...audit
+});
+
+export const tableSppd = sqliteTable(
+	'sppd',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		tahunAjaranId: int().references(() => tableTahunAjaran.id, { onDelete: 'set null' }),
+		semesterId: int().references(() => tableSemester.id, { onDelete: 'set null' }),
+		maksud: text().notNull(),
+		nomorSuratTugas: text(),
+		tanggalSuratTugas: text(),
+		dasarSuratTugas: text(),
+		alatAngkut: text(),
+		tempatBerangkat: text(),
+		tempatTujuan: text(),
+		lamanya: text(),
+		tanggalBerangkat: text().notNull(),
+		tanggalKembali: text().notNull(),
+		keteranganPengikut: text(),
+		kodeRekening: text(),
+		tingkatBiaya: text(),
+		keteranganLain: text(),
+		undanganFile: text(),
+		...audit
+	},
+	(table) => [
+		index('sppd_sekolah_idx').on(table.sekolahId),
+		index('sppd_tanggal_berangkat_idx').on(table.tanggalBerangkat)
+	]
+);
+
+export const tableSppdPegawai = sqliteTable(
+	'sppd_pegawai',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sppdId: int()
+			.references(() => tableSppd.id, { onDelete: 'cascade' })
+			.notNull(),
+		authUserId: int().references(() => tableAuthUser.id, { onDelete: 'set null' }),
+		nama: text().notNull(),
+		urutan: int().notNull().default(0),
+		...audit
+	},
+	(table) => [
+		index('sppd_pegawai_sppd_idx').on(table.sppdId),
+		index('sppd_pegawai_user_idx').on(table.authUserId)
+	]
+);
+
+export const tableSppdPengikut = sqliteTable(
+	'sppd_pengikut',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sppdId: int()
+			.references(() => tableSppd.id, { onDelete: 'cascade' })
+			.notNull(),
+		nama: text().notNull(),
+		tempatLahir: text().notNull(),
+		tanggalLahir: text().notNull(),
+		...audit
+	},
+	(table) => [index('sppd_pengikut_sppd_idx').on(table.sppdId)]
+);
+
+export const tableSppdRelations = relations(tableSppd, ({ one, many }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tableSppd.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	tahunAjaran: one(tableTahunAjaran, {
+		fields: [tableSppd.tahunAjaranId],
+		references: [tableTahunAjaran.id]
+	}),
+	semester: one(tableSemester, {
+		fields: [tableSppd.semesterId],
+		references: [tableSemester.id]
+	}),
+	pegawai: many(tableSppdPegawai),
+	pengikut: many(tableSppdPengikut)
+}));
+
+export const tableSppdPegawaiRelations = relations(tableSppdPegawai, ({ one }) => ({
+	sppd: one(tableSppd, {
+		fields: [tableSppdPegawai.sppdId],
+		references: [tableSppd.id]
+	}),
+	authUser: one(tableAuthUser, {
+		fields: [tableSppdPegawai.authUserId],
+		references: [tableAuthUser.id]
+	})
+}));
+
+export const tableSppdPengikutRelations = relations(tableSppdPengikut, ({ one }) => ({
+	sppd: one(tableSppd, {
+		fields: [tableSppdPengikut.sppdId],
+		references: [tableSppd.id]
+	})
+}));
+
+export const tableDinasLuarPermohonan = sqliteTable(
+	'dinas_luar_permohonan',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		authUserId: int()
+			.references(() => tableAuthUser.id, { onDelete: 'cascade' })
+			.notNull(),
+		nama: text().notNull(),
+		maksud: text().notNull(),
+		undanganFile: text(),
+		...audit
+	},
+	(table) => [
+		index('dinas_luar_permohonan_sekolah_idx').on(table.sekolahId),
+		index('dinas_luar_permohonan_auth_user_idx').on(table.authUserId)
+	]
+);
+
+export const tableDinasLuarPermohonanRelations = relations(tableDinasLuarPermohonan, ({ one }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tableDinasLuarPermohonan.sekolahId],
+		references: [tableSekolah.id]
+	}),
+	authUser: one(tableAuthUser, {
+		fields: [tableDinasLuarPermohonan.authUserId],
+		references: [tableAuthUser.id]
+	})
+}));
+
+export const tableDinasLuarBukti = sqliteTable(
+	'dinas_luar_bukti',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sppdId: int()
+			.references(() => tableSppd.id, { onDelete: 'cascade' })
+			.notNull(),
+		authUserId: int().references(() => tableAuthUser.id, { onDelete: 'set null' }),
+		jenis: text({ enum: ['pdf', 'foto'] }).notNull(),
+		namaFile: text().notNull(),
+		...audit
+	},
+	(table) => [
+		index('dinas_luar_bukti_sppd_idx').on(table.sppdId),
+		index('dinas_luar_bukti_auth_user_idx').on(table.authUserId)
+	]
+);
+
+export const tableDinasLuarBuktiRelations = relations(tableDinasLuarBukti, ({ one }) => ({
+	sppd: one(tableSppd, {
+		fields: [tableDinasLuarBukti.sppdId],
+		references: [tableSppd.id]
+	}),
+	authUser: one(tableAuthUser, {
+		fields: [tableDinasLuarBukti.authUserId],
+		references: [tableAuthUser.id]
+	})
+}));
+
+export const tableAppMeta = sqliteTable('app_meta', {
+	key: text().primaryKey(),
+	value: text().notNull(),
+	...audit
+});
+
+// Kredensial WebService Dapodik desktop per sekolah (Bearer token, lihat docs/erapor.md §5.2).
+export const tableDapodikSettings = sqliteTable(
+	'dapodik_settings',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		sekolahId: int()
+			.references(() => tableSekolah.id, { onDelete: 'cascade' })
+			.notNull(),
+		// Base URL WebService Dapodik, mis. http://192.168.8.114:5774/WebService
+		url: text().notNull(),
+		token: text().notNull(),
+		npsn: text(),
+		semesterIdDapodikTerakhir: text(),
+		lastSyncAt: text(),
+		...audit
+	},
+	(table) => [unique().on(table.sekolahId)]
+);
+
+export const tableDapodikSettingsRelations = relations(tableDapodikSettings, ({ one }) => ({
+	sekolah: one(tableSekolah, {
+		fields: [tableDapodikSettings.sekolahId],
+		references: [tableSekolah.id]
+	})
+}));
+
+/**
+ * Referensi mata pelajaran nasional Dapodik (endpoint getMataPelajaran).
+ * Primary key = ID referensi Dapodik (mis. 400200000 = "Guru Kelas SD/MI/SLB") sehingga
+ * mapel lokal yang dipetakan ke ID ini bisa dirujuk saat posting nilai balik ke Dapodik.
+ */
+export const tableDapodikMataPelajaran = sqliteTable('dapodik_mata_pelajaran', {
+	mataPelajaranId: int().primaryKey(),
+	nama: text().notNull(),
+	jurusanId: text(),
+	pilihanSekolah: int({ mode: 'boolean' }).default(false).notNull(),
+	pilihanBuku: int({ mode: 'boolean' }).default(false).notNull(),
+	pilihanKepengawasan: int({ mode: 'boolean' }).default(false).notNull(),
+	pilihanEvaluasi: int({ mode: 'boolean' }).default(false).notNull(),
+	...audit
+});
+
+/**
+ * Cermin pembelajaran Dapodik per rombel (nested pada getRombonganBelajar).
+ * Tidak otomatis menjadi baris mata_pelajaran — dipakai sebagai daftar pilihan
+ * nama mapel (sesuai rombel kelasnya) pada form "Tambah Mata Pelajaran".
+ */
+export const tableDapodikPembelajaran = sqliteTable(
+	'dapodik_pembelajaran',
+	{
+		id: int().primaryKey({ autoIncrement: true }),
+		kelasId: int()
+			.references(() => tableKelas.id, { onDelete: 'cascade' })
+			.notNull(),
+		pembelajaranId: text().notNull(),
+		// ID referensi dapodik_mata_pelajaran (bila ada).
+		mataPelajaranId: text(),
+		nama: text().notNull(),
+		...audit
+	},
+	// Komposit: satu pembelajaran rombel pilihan bisa dipakai lintas kelas.
+	(table) => [unique().on(table.kelasId, table.pembelajaranId)]
+);

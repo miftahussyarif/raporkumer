@@ -28,13 +28,13 @@
 	// single permission to manage kelas actions
 	let canKelasManage = $derived.by(() => {
 		const perms = (page.data.user ?? { permissions: [] }).permissions ?? [];
-		return (perms as string[]).includes('kelas_manage');
+		return (perms as string[]).includes('informasi_umum_kelas');
 	});
 </script>
 
 {#if academicContext}
 	{#if academicContext.activeSemesterId}
-		<div class="alert alert-info alert-soft mb-6 flex items-center gap-3">
+		<div class="alert alert-info alert-soft mb-4 flex items-center gap-3">
 			<Icon name="info" />
 			<span>
 				Menampilkan kelas untuk
@@ -54,7 +54,7 @@
 	{/if}
 {/if}
 
-<div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
 	{#each daftarKelas as kelas (kelas.id)}
 		<div class="card bg-base-100 rounded-box shadow-md">
 			<div class="p-4">
@@ -83,7 +83,7 @@
 						<p class="text-base-content/70 text-sm">{kelas.waliKelas?.nip}</p>
 					</div>
 				</div>
-				<div class="mt-6 flex flex-col gap-2 sm:flex-row sm:justify-between">
+				<div class="mt-6 flex items-center justify-between gap-2">
 					<button
 						class="btn btn-error btn-soft shadow-none"
 						type="button"

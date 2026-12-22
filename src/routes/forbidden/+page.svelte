@@ -1,74 +1,69 @@
 <script lang="ts">
-	/* eslint-disable svelte/no-navigation-without-resolve -- intentional href to home */
-	import { page } from '$app/stores';
+	/* eslint-disable svelte/no-navigation-without-resolve -- halaman statis, link untuk navigasi pengguna */
+	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
+	import { groupedUserPermissions } from '../pengguna/permissions';
 
-	let required: string[] = [];
+	// Key yang bukan permission, melainkan pembatas scope/role.
+	const scopeLabels: Record<string, string> = {
+		kelas_id: 'Kelas yang Anda ampu',
+		mapel_id: 'Mata pelajaran yang Anda ampu',
+		admin: 'Hanya admin sekolah',
+		'admin/kepala_sekolah': 'Hanya admin atau kepala sekolah'
+	};
 
-	$: {
-		const raw = $page.url.searchParams.get('required') ?? '';
-		required = raw
-			? raw
-					.split(',')
-					.map((p) => p.trim())
-					.filter(Boolean)
-			: [];
-	}
+	const permissionLabels = new Map<string, string>(
+		Object.entries(groupedUserPermissions).flatMap(([group, { values }]) =>
+			values.map((value) => [`${group}_${value[0]}`, value[1]] as [string, string])
+		)
+	);
+
+	const required = $derived(
+		(page.url.searchParams.get('required') ?? '')
+			.split(',')
+			.map((p) => p.trim())
+			.filter(Boolean)
+	);
+
+	const needed = $derived([
+		...new Set(required.map((key) => scopeLabels[key] ?? permissionLabels.get(key) ?? key))
+	]);
 
 	function goBack() {
 		if (history.length > 1) history.back();
 		else location.href = '/';
 	}
-
-	// Build request access URL: go to settings with requested perms as query
-	$: requestUrl = '/pengaturan?request=' + encodeURIComponent(required.join(','));
 </script>
 
 <div class="flex items-center justify-center">
-	<div class="w-full">
-		<div class="overflow-hidden rounded-lg shadow-md">
-			<div class="from-primary to-secondary bg-linear-to-r p-8 text-white">
-				<div class="flex items-center gap-6">
-					<div class="flex h-24 w-24 items-center justify-center rounded-lg bg-white/10">
-						<Icon name="lock" class="text-4xl text-white" />
-					</div>
-					<div>
-						<h1 class="text-2xl font-semibold">Akses Ditolak</h1>
-						<p class="mt-1 text-sm opacity-90">
-							Anda tidak memiliki izin yang diperlukan untuk membuka halaman ini.
-						</p>
-					</div>
+	<div class="card bg-base-100 w-full max-w-none shadow-md">
+		<div class="card-body items-center text-center">
+			<Icon name="lock" class="text-warning h-10 w-10" />
+
+			<h1 class="text-2xl font-bold">Akses ditolak</h1>
+			<p class="text-base-content/70 max-w-md text-sm">
+				Akun Anda belum punya izin untuk membuka halaman ini.
+			</p>
+
+			{#if needed.length}
+				<div class="bg-base-200 rounded-box mt-2 w-full px-4 py-3 text-left">
+					<p class="text-sm font-semibold">Izin yang dibutuhkan</p>
+					<ul class="mt-2 flex flex-wrap gap-2">
+						{#each needed as item (item)}
+							<li><span class="badge badge-soft badge-warning">{item}</span></li>
+						{/each}
+					</ul>
 				</div>
-			</div>
+			{/if}
 
-			<div class="bg-base-100 p-6">
-				<div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-					<div class="flex-1">
-						<h3 class="text-lg font-medium">Izin yang dibutuhkan</h3>
-						{#if required.length}
-							<div class="mt-3 flex flex-wrap gap-2">
-								{#each required as perm (perm)}
-									<span class="badge badge-error">{perm}</span>
-								{/each}
-							</div>
-						{:else}
-							<p class="text-muted mt-2 text-sm">Tidak ada informasi izin tersedia.</p>
-						{/if}
-					</div>
+			<p class="text-base-content/70 text-sm">
+				Minta admin sekolah membuka izin ini di halaman Pengguna. Setelah izin masuk, buka lagi
+				halaman tersebut.
+			</p>
 
-					<div class="flex shrink-0 flex-col items-stretch gap-2 md:items-end">
-						<div class="flex gap-2">
-							<button class="btn btn-soft shadow-none" on:click={goBack} aria-label="Kembali"
-								>Kembali</button
-							>
-						</div>
-					</div>
-				</div>
-
-				<p class="text-muted mt-6 text-sm">
-					Butuh bantuan lebih lanjut? Buka halaman <a class="link" href={requestUrl}>Pengaturan</a>
-					untuk menghubungi administrator sekolah atau periksa akun Anda.
-				</p>
+			<div class="card-actions mt-2 justify-center gap-3">
+				<button type="button" class="btn btn-soft shadow-none" onclick={goBack}>Kembali</button>
+				<a href="/" class="btn btn-primary shadow-none">Ke Dashboard</a>
 			</div>
 		</div>
 	</div>

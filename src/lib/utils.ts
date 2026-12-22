@@ -4,7 +4,8 @@ import { appMenuItems } from './components/menu';
 export const cookieNames = {
 	ACTIVE_SEKOLAH_ID: 'active-sekolah-id',
 	ACTIVE_KELAS_ID: 'active-kelas-id',
-	AUTH_SESSION: 'rapkumer-session'
+	AUTH_SESSION: 'rapkumer-session',
+	BUKU_TAMU_PASS: 'rapkumer-buku-tamu-pass'
 };
 
 export function findTitleByPath(path: string, items = appMenuItems): string | undefined {
@@ -97,11 +98,33 @@ export function searchQueryMarker(query?: string | null, target?: string | null)
 	// escape special characters in the query string
 	const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+	// escape the target so user-supplied text can't inject markup; the result
+	// is rendered via {@html ...}
+	const safeTarget = target
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;')
+		.replace(/"/g, '&quot;')
+		.replace(/'/g, '&#039;');
+
 	// create a regular expression pattern to match the query string as whole words
 	const pattern = new RegExp(escaped.split(/\s+/).join('|'), 'gi');
 
 	// replace matches using the pattern
-	return target.replace(pattern, (match) => `<mark>${match}</mark>`);
+	return safeTarget.replace(pattern, (match) => `<mark>${match}</mark>`);
+}
+
+const timeRegex = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function isValidTime(value: string): boolean {
+	return timeRegex.test(value);
+}
+
+// Resolve a stored signature value (legacy data URL or rel file path) to an <img> src.
+export function signatureDisplaySrc(value: string | null | undefined): string | null {
+	if (!value) return null;
+	if (value.startsWith('data:image/')) return value;
+	return `/api/ttd/${value}`;
 }
 
 export async function delay(ms = 500) {

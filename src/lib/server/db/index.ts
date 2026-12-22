@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { createClient, type Client } from '@libsql/client';
 import { drizzle } from 'drizzle-orm/libsql/node';
 import * as schema from './schema';
+import { assertDatabaseAvailable } from './maintenance';
 
 const defaultDbUrl = 'file:./data/database.sqlite3';
 
@@ -52,6 +53,16 @@ function resolveInstalledDbUrl() {
 }
 const clientKey = '__rapkumerLibsqlClient';
 
+async function enableWAL(client: Client) {
+	try {
+		await client.execute('PRAGMA journal_mode=WAL');
+		await client.execute('PRAGMA synchronous=NORMAL');
+		await client.execute('PRAGMA busy_timeout=30000');
+	} catch (e) {
+		console.warn('[db] failed to enable WAL mode, concurrency may be limited:', e);
+	}
+}
+
 function createClientInstance(): Client {
 	const url = resolveInstalledDbUrl();
 	const authToken = env.DB_AUTH_TOKEN;
@@ -69,32 +80,42 @@ function initClient(): Client {
 
 	const client = createClientInstance();
 	store[clientKey] = client;
+	enableWAL(client);
 	return client;
 }
 
 let currentClient: Client = initClient();
 let currentDb = drizzle(currentClient, { casing: 'snake_case', schema });
 
-export async function reloadDbClient() {
-	try {
-		const store = globalThis as unknown as Record<string, Client | undefined>;
-		const existing = store[clientKey];
-		if (existing) {
-			const maybeClose = (existing as unknown as { close?: () => Promise<void> | void }).close;
-			if (typeof maybeClose === 'function') {
-				try {
-					await maybeClose.call(existing);
-				} catch (e) {
-					console.warn('[db] error closing existing client:', e);
-				}
+export async function closeDbClient() {
+	const store = globalThis as unknown as Record<string, Client | undefined>;
+	const existing = store[clientKey];
+	if (existing) {
+		const maybeClose = (existing as unknown as { close?: () => Promise<void> | void }).close;
+		if (typeof maybeClose === 'function') {
+			try {
+				await maybeClose.call(existing);
+			} catch (e) {
+				console.warn('[db] error closing existing client:', e);
 			}
 		}
-		delete store[clientKey];
-		currentClient = initClient();
+	}
+	delete store[clientKey];
+}
+
+export async function reloadDbClient() {
+	try {
+		await closeDbClient();
+		const client = createClientInstance();
+		const store = globalThis as unknown as Record<string, Client | undefined>;
+		store[clientKey] = client;
+		await enableWAL(client);
+		currentClient = client;
 		currentDb = drizzle(currentClient, { casing: 'snake_case', schema });
 		console.info('[db] reloaded libsql client and drizzle instance');
 	} catch (e) {
 		console.error('[db] failed to reload client', e);
+		throw e;
 	}
 }
 
@@ -104,6 +125,7 @@ const dbProxy = new Proxy(
 	{},
 	{
 		get(_t, prop) {
+			assertDatabaseAvailable();
 			const target = currentDb as unknown as Record<string, unknown>;
 			const v = (target as Record<string, unknown>)[String(prop)];
 			if (typeof v === 'function')

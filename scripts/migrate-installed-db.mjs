@@ -26,15 +26,18 @@ function run(cmd, args, opts = {}) {
 	const isWin = process.platform === 'win32';
 	const cmdExt = path.extname(cmd || '').toLowerCase();
 	const useShell = opts.shell ?? (isWin && cmdExt === '.cmd');
-	const res = spawnSync(cmd, args || [], { stdio: 'inherit', shell: useShell, ...opts });
+	const res = spawnSync(cmd, args || [], {
+		stdio: 'inherit',
+		shell: useShell,
+		windowsHide: true,
+		...opts
+	});
 	if (res.error) {
 		console.error('Failed to run:', res.error);
-		process.exitCode = 1;
 		throw res.error;
 	}
 	if (res.status !== 0) {
 		console.error(`Process exited with code ${res.status}`);
-		process.exitCode = res.status;
 		throw new Error(`Command failed: ${cmd} ${args ? args.join(' ') : ''}`);
 	}
 }
@@ -50,6 +53,7 @@ function runCapture(cmd, args, opts = {}) {
 	const res = spawnSync(cmd, args || [], {
 		stdio: ['ignore', 'pipe', 'pipe'],
 		shell: useShell,
+		windowsHide: true,
 		...opts
 	});
 	// Write child's stdout/stderr to parent so we keep the same visible logs
@@ -96,15 +100,15 @@ async function main() {
 		const projectLocal = path.join(projectRoot, 'data', 'database.sqlite3');
 		const installedCandidate = joinDbPath(localAppData);
 
-		if (looksInstalled) {
+		if (fs.existsSync(projectLocal)) {
+			dbPath = `file:${projectLocal}`;
+			console.info('[migrate-installed-db] No DB_URL set; using project-local DB path:', dbPath);
+		} else if (looksInstalled) {
 			dbPath = `file:${installedCandidate}`;
 			console.info(
 				'[migrate-installed-db] Detected installed environment; using installed DB path:',
 				dbPath
 			);
-		} else if (fs.existsSync(projectLocal)) {
-			dbPath = `file:${projectLocal}`;
-			console.info('[migrate-installed-db] No DB_URL set; using project-local DB path:', dbPath);
 		} else {
 			dbPath = `file:${installedCandidate}`;
 			console.info(
@@ -118,6 +122,7 @@ async function main() {
 	const childEnv = { ...process.env, DB_URL: dbPath };
 
 	// Locate local drizzle-kit binary if present
+	// Note: drizzle-kit is a devDependency and may not be available in production builds.
 	const isWin = process.platform === 'win32';
 	const drizzleBin = path.join(
 		projectRoot,
@@ -125,7 +130,22 @@ async function main() {
 		'.bin',
 		`drizzle-kit${isWin ? '.cmd' : ''}`
 	);
-	const drizzleCmd = fs.existsSync(drizzleBin) ? drizzleBin : 'drizzle-kit';
+	let drizzleCmd;
+	if (fs.existsSync(drizzleBin)) {
+		drizzleCmd = drizzleBin;
+	} else {
+		// Check if drizzle-kit is available on PATH as a last resort
+		try {
+			const whichResult = spawnSync(isWin ? 'where' : 'which', ['drizzle-kit'], {
+				stdio: 'pipe',
+				encoding: 'utf-8'
+			});
+			drizzleCmd = whichResult.status === 0 ? 'drizzle-kit' : null;
+		} catch {
+			drizzleCmd = null;
+		}
+	}
+	const hasDrizzleKit = drizzleCmd !== null;
 
 	try {
 		function normalizeIndexNameForMatch(name) {
@@ -209,55 +229,77 @@ async function main() {
 			}
 		}
 
-		// Run drizzle push, but be tolerant of a common sqlite "index ... already exists" error
-		// by running fix-drizzle-indexes and retrying once.
 		// Aggressive pre-clean: drop any index variants that differ only by case/formatting
 		// (some installs historically created `auth_user_usernameNormalized_unique` etc).
 		try {
+			const { createClient: createClientLocal } = await import('@libsql/client');
+			const cleanupClient = createClientLocal({ url: dbPath });
 			try {
-				const { createClient: createClientLocal } = await import('@libsql/client');
-				const cleanupClient = createClientLocal({ url: dbPath });
+				// 1) scan sqlite_master for any index names and drop those that
+				// normalize to contain 'usernamenormalized' (robust to camelCase/underscore).
+				const foundMaster = await cleanupClient.execute({
+					sql: `SELECT name FROM sqlite_master WHERE type='index'`
+				});
+				const masterRows = foundMaster.rows || [];
+				for (const r of masterRows) {
+					const name = r && (r.name || r[0] || r[1]);
+					const normalized = normalizeIndexNameForMatch(name);
+					if (name && normalized.includes('usernamenormalized')) {
+						try {
+							await cleanupClient.execute({ sql: `DROP INDEX IF EXISTS "${name}"` });
+							console.info(
+								`[migrate-installed-db] Dropped pre-existing index from sqlite_master: ${name}`
+							);
+						} catch (err) {
+							console.warn(
+								`[migrate-installed-db] Failed to drop index ${name}:`,
+								err && (err.message || err.toString())
+							);
+						}
+					}
+				}
+
+				// 2) also check the auth_user table's index list (PRAGMA) for variants
 				try {
-					// 1) scan sqlite_master for any index names and drop those that
-					// normalize to contain 'usernamenormalized' (robust to camelCase/underscore).
-					const foundMaster = await cleanupClient.execute({
-						sql: `SELECT name FROM sqlite_master WHERE type='index'`
-					});
-					const masterRows = foundMaster.rows || [];
-					for (const r of masterRows) {
+					const idxRes = await cleanupClient.execute({ sql: `PRAGMA index_list('auth_user')` });
+					const idxRows = idxRes.rows || [];
+					for (const r of idxRows) {
 						const name = r && (r.name || r[0] || r[1]);
+						if (!name) continue;
 						const normalized = normalizeIndexNameForMatch(name);
-						if (name && normalized.includes('usernamenormalized')) {
+						// Prefer name-based match first (fast); fall back to column inspection.
+						if (normalized.includes('usernamenormalized')) {
 							try {
 								await cleanupClient.execute({ sql: `DROP INDEX IF EXISTS "${name}"` });
 								console.info(
-									`[migrate-installed-db] Dropped pre-existing index from sqlite_master: ${name}`
+									`[migrate-installed-db] Dropped pre-existing index (name match): ${name}`
 								);
+								continue;
 							} catch (err) {
 								console.warn(
-									`[migrate-installed-db] Failed to drop index ${name}:`,
+									`[migrate-installed-db] Failed to drop pragma index ${name}:`,
 									err && (err.message || err.toString())
 								);
 							}
 						}
-					}
-
-					// 2) also check the auth_user table's index list (PRAGMA) for variants
-					try {
-						const idxRes = await cleanupClient.execute({ sql: `PRAGMA index_list('auth_user')` });
-						const idxRows = idxRes.rows || [];
-						for (const r of idxRows) {
-							const name = r && (r.name || r[0] || r[1]);
-							if (!name) continue;
-							const normalized = normalizeIndexNameForMatch(name);
-							// Prefer name-based match first (fast); fall back to column inspection.
-							if (normalized.includes('usernamenormalized')) {
+						// Use PRAGMA index_info to inspect indexed columns and drop any index
+						// that references the `username_normalized` column (case-insensitive).
+						try {
+							const safeName = String(name).replace(/'/g, "''");
+							const infoRes = await cleanupClient.execute({
+								sql: `PRAGMA index_info('${safeName}')`
+							});
+							const infoRows = infoRes.rows || [];
+							const cols = infoRows.map((c) => c.name || c[2] || c[1] || '');
+							const hasUsernameNormalized = cols.some(
+								(col) => String(col).toLowerCase() === 'username_normalized'
+							);
+							if (hasUsernameNormalized) {
 								try {
 									await cleanupClient.execute({ sql: `DROP INDEX IF EXISTS "${name}"` });
 									console.info(
-										`[migrate-installed-db] Dropped pre-existing index (name match): ${name}`
+										`[migrate-installed-db] Dropped pre-existing index (indexed column match): ${name}`
 									);
-									continue;
 								} catch (err) {
 									console.warn(
 										`[migrate-installed-db] Failed to drop pragma index ${name}:`,
@@ -265,170 +307,91 @@ async function main() {
 									);
 								}
 							}
-							// Use PRAGMA index_info to inspect indexed columns and drop any index
-							// that references the `username_normalized` column (case-insensitive).
-							try {
-								const safeName = String(name).replace(/'/g, "''");
-								const infoRes = await cleanupClient.execute({
-									sql: `PRAGMA index_info('${safeName}')`
-								});
-								const infoRows = infoRes.rows || [];
-								const cols = infoRows.map((c) => c.name || c[2] || c[1] || '');
-								const hasUsernameNormalized = cols.some(
-									(col) => String(col).toLowerCase() === 'username_normalized'
-								);
-								if (hasUsernameNormalized) {
-									try {
-										await cleanupClient.execute({ sql: `DROP INDEX IF EXISTS "${name}"` });
-										console.info(
-											`[migrate-installed-db] Dropped pre-existing index (indexed column match): ${name}`
-										);
-									} catch (err) {
-										console.warn(
-											`[migrate-installed-db] Failed to drop pragma index ${name}:`,
-											err && (err.message || err.toString())
-										);
-									}
-								}
-							} catch (err) {
-								console.info(
-									'[migrate-installed-db] PRAGMA index_info check skipped/failed for',
-									name,
-									err && (err.message || err.toString())
-								);
-							}
-						}
-					} catch (err) {
-						// ignore PRAGMA failures but log for diagnostics
-						console.info(
-							'[migrate-installed-db] PRAGMA index_list check skipped/failed:',
-							err && (err.message || err.toString())
-						);
-					}
-
-					// 3) final catch-all: look for any CREATE INDEX statements that reference the
-					// `username_normalized` column in sqlite_master.sql and drop them. This will
-					// catch mixed-cased names like `auth_user_usernameNormalized_unique`.
-					try {
-						const sqlRes = await cleanupClient.execute({
-							sql: `SELECT name, sql FROM sqlite_master WHERE type='index' AND sql LIKE '%username_normalized%' COLLATE NOCASE`
-						});
-						const sqlRows = sqlRes.rows || [];
-						for (const r of sqlRows) {
-							const name = r && (r.name || r[0] || r[1]);
-							if (!name) continue;
-							const normalized = normalizeIndexNameForMatch(name);
-							if (!normalized.includes('usernamenormalized')) continue;
-							try {
-								await cleanupClient.execute({ sql: `DROP INDEX IF EXISTS "${name}"` });
-								console.info(
-									`[migrate-installed-db] Dropped index referenced in sqlite_master.sql: ${name}`
-								);
-							} catch (err) {
-								console.warn(
-									`[migrate-installed-db] Failed to drop sqlite_master index ${name}:`,
-									err && (err.message || err.toString())
-								);
-							}
-						}
-					} catch (err) {
-						console.info(
-							'[migrate-installed-db] sqlite_master sql-scan skipped/failed:',
-							err && (err.message || err.toString())
-						);
-					}
-				} finally {
-					if (typeof cleanupClient.close === 'function') await cleanupClient.close();
-				}
-			} catch (err) {
-				// Non-fatal: log and continue to let the standard fix-drizzle-indexes handle other cases
-				console.info(
-					'[migrate-installed-db] Pre-drizzle index cleanup skipped or failed:',
-					err && (err.message || err.toString())
-				);
-			}
-
-			// Now run drizzle push (capture stderr/stdout so we can parse CLI errors)
-			runCapture(drizzleCmd, ['push'], { env: childEnv, cwd: projectRoot });
-		} catch (err) {
-			const msg = String(err?.message || err || '');
-			if (
-				msg.includes('already exists') ||
-				msg.includes('UNIQUE constraint failed') ||
-				msg.includes('SQLITE_ERROR')
-			) {
-				console.info(
-					'[migrate-installed-db] drizzle push failed with index error; attempting targeted drop and retry'
-				);
-				// Try to extract the index name from the error message (e.g. "index auth_user_usernameNormalized_unique already exists")
-				const idxMatch = msg.match(/index\s+(["']?)([^"'\s]+)\1\s+already exists/i);
-				const indexNameFromMsg = idxMatch ? idxMatch[2] : null;
-				if (indexNameFromMsg) {
-					console.info(
-						'[migrate-installed-db] Detected conflicting index from error:',
-						indexNameFromMsg
-					);
-					try {
-						const { createClient: createClientLocal2 } = await import('@libsql/client');
-						const dropClient = createClientLocal2({ url: dbPath });
-						try {
-							await dropClient.execute({ sql: `DROP INDEX IF EXISTS "${indexNameFromMsg}"` });
+						} catch (err) {
 							console.info(
-								`[migrate-installed-db] Dropped conflicting index reported by drizzle: ${indexNameFromMsg}`
+								'[migrate-installed-db] PRAGMA index_info check skipped/failed for',
+								name,
+								err && (err.message || err.toString())
 							);
-						} finally {
-							if (typeof dropClient.close === 'function') await dropClient.close();
-						}
-						// Retry drizzle push once after dropping the specific index
-						run(drizzleCmd, ['push'], { env: childEnv, cwd: projectRoot });
-						console.info('[migrate-installed-db] Retry after dropping specific index succeeded');
-						// continue normal flow
-					} catch (err2) {
-						console.error(
-							'[migrate-installed-db] Failed to drop specific index or retry push:',
-							err2?.message || err2
-						);
-						// fall back to running the broader fixer script and rethrow if that fails
-						try {
-							run(
-								process.execPath,
-								[path.join(projectRoot, 'scripts', 'fix-drizzle-indexes.mjs')],
-								{
-									env: childEnv,
-									cwd: projectRoot
-								}
-							);
-							run(drizzleCmd, ['push'], { env: childEnv, cwd: projectRoot });
-						} catch (err3) {
-							console.error(
-								'[migrate-installed-db] retry after fix-drizzle-indexes failed:',
-								err3?.message || err3
-							);
-							throw err3;
 						}
 					}
-				} else {
-					// No index name parsed; fall back to running the general fixer and retry once
+				} catch (err) {
+					// ignore PRAGMA failures but log for diagnostics
 					console.info(
-						'[migrate-installed-db] Could not parse index name from error; running generic fixer and retrying'
+						'[migrate-installed-db] PRAGMA index_list check skipped/failed:',
+						err && (err.message || err.toString())
 					);
-					try {
-						run(process.execPath, [path.join(projectRoot, 'scripts', 'fix-drizzle-indexes.mjs')], {
-							env: childEnv,
-							cwd: projectRoot
-						});
-						run(drizzleCmd, ['push'], { env: childEnv, cwd: projectRoot });
-					} catch (err2) {
-						console.error(
-							'[migrate-installed-db] retry after fix-drizzle-indexes failed:',
-							err2?.message || err2
-						);
-						throw err2;
-					}
 				}
-			} else {
-				throw err;
+
+				// 3) final catch-all: look for any CREATE INDEX statements that reference the
+				// `username_normalized` column in sqlite_master.sql and drop them. This will
+				// catch mixed-cased names like `auth_user_usernameNormalized_unique`.
+				try {
+					const sqlRes = await cleanupClient.execute({
+						sql: `SELECT name, sql FROM sqlite_master WHERE type='index' AND sql LIKE '%username_normalized%' COLLATE NOCASE`
+					});
+					const sqlRows = sqlRes.rows || [];
+					for (const r of sqlRows) {
+						const name = r && (r.name || r[0] || r[1]);
+						if (!name) continue;
+						const normalized = normalizeIndexNameForMatch(name);
+						if (!normalized.includes('usernamenormalized')) continue;
+						try {
+							await cleanupClient.execute({ sql: `DROP INDEX IF EXISTS "${name}"` });
+							console.info(
+								`[migrate-installed-db] Dropped index referenced in sqlite_master.sql: ${name}`
+							);
+						} catch (err) {
+							console.warn(
+								`[migrate-installed-db] Failed to drop sqlite_master index ${name}:`,
+								err && (err.message || err.toString())
+							);
+						}
+					}
+				} catch (err) {
+					console.info(
+						'[migrate-installed-db] sqlite_master sql-scan skipped/failed:',
+						err && (err.message || err.toString())
+					);
+				}
+			} finally {
+				if (typeof cleanupClient.close === 'function') await cleanupClient.close();
 			}
+		} catch (err) {
+			// Non-fatal: log and continue to let the standard fix-drizzle-indexes handle other cases
+			console.info(
+				'[migrate-installed-db] Pre-drizzle index cleanup skipped or failed:',
+				err && (err.message || err.toString())
+			);
+		}
+
+		// Run drizzle push (only if drizzle-kit is available).
+		// In production builds drizzle-kit is a devDependency and may not be present;
+		// tables are created by ensure-* functions during server startup instead.
+		// Index "already exists" errors are treated as non-fatal warnings because:
+		//   - Schema + tables are still created/updated by drizzle-kit push
+		//   - The conflicting index already exists (from CREATE TABLE constraint or ensure-columns)
+		//   - No data is lost or corrupted
+		if (hasDrizzleKit) {
+			try {
+				runCapture(drizzleCmd, ['push', '--force'], { env: childEnv, cwd: projectRoot });
+			} catch (err) {
+				const msg = String(err?.message || err || '');
+				const isIndexOnlyError =
+					msg.includes('already exists') && !msg.toLowerCase().includes('table');
+				if (isIndexOnlyError) {
+					console.info(
+						'[migrate-installed-db] drizzle push completed with non-fatal index conflicts (already exists)'
+					);
+				} else {
+					throw err;
+				}
+			}
+		} else {
+			console.info(
+				'[migrate-installed-db] drizzle-kit not available (devDependency not installed in production); ' +
+					'skipping drizzle push. Tables are created by ensure-* functions during server startup.'
+			);
 		}
 		run(process.execPath, [path.join(projectRoot, 'scripts', 'fix-drizzle-indexes.mjs')], {
 			env: childEnv,

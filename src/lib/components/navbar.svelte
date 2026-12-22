@@ -6,6 +6,8 @@
 	import TasksModal from '$lib/components/modal-tasks.svelte';
 	import { toast } from '$lib/components/toast.svelte';
 	import { showModal } from '$lib/components/global-modal.svelte';
+	import { favoritesStore } from '$lib/stores/favorites.svelte';
+	import { onMount } from 'svelte';
 	import type { Component } from 'svelte';
 
 	type NavbarProps = {
@@ -20,7 +22,7 @@
 		pegawaiName?: string;
 		username?: string;
 		permissions?: string[];
-		type?: 'admin' | 'user';
+		type?: 'admin' | 'kepala_sekolah' | 'user' | 'wali_asuh' | 'wali_asrama' | 'wali_kelas';
 	};
 
 	let {
@@ -46,6 +48,13 @@
 		return (user as UserLike)?.pegawaiName ?? (user as UserLike)?.username ?? null;
 	});
 
+	const isNonOwnClass = $derived.by(() => {
+		if (!user || user.type !== 'wali_kelas' || !kelasAktif?.id) return false;
+		const u = user as { kelasId?: number | null; ownKelasIds?: number[] | null };
+		const ownIds = u.ownKelasIds?.length ? u.ownKelasIds : u.kelasId != null ? [u.kelasId] : [];
+		return ownIds.length > 0 && !ownIds.includes(kelasAktif.id);
+	});
+
 	// Whether current user can stop the server (client-side guard)
 	// Allow users who explicitly have the `server_stop` permission, or
 	// any user of type 'admin' (administrators can stop the server by default).
@@ -68,6 +77,7 @@
 	}
 
 	function hasPindahPermission() {
+		if (user?.type === 'wali_asuh' || user?.type === 'wali_asrama') return true;
 		const perms = user?.permissions ?? [];
 		return perms.includes('kelas_pindah');
 	}
@@ -81,7 +91,7 @@
 		e.preventDefault();
 		showModal({
 			title: 'Konfirmasi Keluar',
-			body: 'Anda tidak mempunyai akses untuk Pindah Kelas secara langsung, silahkan login ulang ke kelas yang dituju. Keluar sekarang?',
+			body: 'Anda tidak mempunyai akses untuk Pindah Kelas secara langsung, silakan masuk ulang ke kelas yang dituju. Keluar sekarang?',
 			dismissible: true,
 			onPositive: {
 				label: 'Keluar',
@@ -112,13 +122,71 @@
 		};
 	}
 
+	let loadingFav = $state(true);
+
+	onMount(async () => {
+		loadingFav = true;
+		const ssrFavorites = page.data.favorites;
+		if (Array.isArray(ssrFavorites) && ssrFavorites.length > 0) {
+			favoritesStore.items = ssrFavorites;
+			loadingFav = false;
+			return;
+		}
+		try {
+			const res = await fetch('/api/favorites');
+			if (res.ok) {
+				const data = await res.json();
+				favoritesStore.items = data.favorites;
+			}
+		} catch {
+			// ignore
+		} finally {
+			loadingFav = false;
+		}
+	});
+
+	const isFavorited = $derived(favoritesStore.items.some((f) => f.path === page.url.pathname));
+	const currentTitle = $derived(page.data.meta?.title || '');
+
+	async function toggleFavorite() {
+		if (loadingFav) return;
+		const path = page.url.pathname;
+		const title = currentTitle;
+		if (!title) return;
+
+		try {
+			if (isFavorited) {
+				const res = await fetch('/api/favorites', {
+					method: 'DELETE',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ path })
+				});
+				if (res.ok) {
+					favoritesStore.items = favoritesStore.items.filter((f) => f.path !== path);
+				}
+			} else {
+				const res = await fetch('/api/favorites', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify({ path, title })
+				});
+				if (res.ok) {
+					const data = await res.json();
+					favoritesStore.items = [...favoritesStore.items, data.favorite];
+				}
+			}
+		} catch {
+			// ignore
+		}
+	}
+
 	async function showHelp() {
 		const pathname = page.url.pathname.replace(/\/+$/, '') || '/';
 		const fileName = resolveHelpFile(pathname);
 		if (!fileName) {
 			toast(
 				`Tombol ini berfungsi untuk menampilkan petunjuk penggunaan.<br />` +
-					`Silahkan klik salah satu menu lalu klik lagi tombol ini.`
+					`Silakan klik salah satu menu lalu klik lagi tombol ini.`
 			);
 			return;
 		}
@@ -126,13 +194,14 @@
 		showModal({
 			title: result.meta.title,
 			body: result.ContentPage,
+			typography: true,
 			dismissible: true
 		});
 	}
 </script>
 
 <div class="navbar bg-base-100 border-base-200 sticky top-0 z-50">
-	<div class="flex-none lg:hidden">
+	<div class="hidden flex-none md:block lg:hidden">
 		<label for="my-drawer-2" class="btn btn-square btn-ghost drawer-button">
 			<span class="text-lg">
 				<Icon name="menu-drawer" />
@@ -140,7 +209,19 @@
 		</label>
 	</div>
 
-	<span class="mx-2 flex-1 truncate px-2 text-lg font-bold">{page.data.meta?.title || ''}</span>
+	{#if currentTitle && page.url.pathname !== '/'}
+		<button
+			class="btn btn-ghost btn-circle shadow-none"
+			title={isFavorited ? 'Hapus dari favorit' : 'Tambah ke favorit'}
+			onclick={toggleFavorite}
+			disabled={loadingFav}
+		>
+			<span class="text-xl">
+				<Icon name="star" class={isFavorited ? 'text-success fill-current' : ''} />
+			</span>
+		</button>
+	{/if}
+	<span class="mx-2 flex-1 truncate px-2 text-lg font-bold">{currentTitle}</span>
 	<div class="ml-auto flex-none">
 		<ul class="flex items-center px-1">
 			<!-- tasks modal for mobile -->
@@ -194,9 +275,23 @@
 						{#if user?.type === 'admin'}
 							<div role="alert" class="alert alert-info mb-4">
 								<Icon name="info" />
-								<span>Login sebagai <strong>Admin</strong></span>
+								<span>Masuk sebagai <strong>Admin</strong></span>
+							</div>
+						{:else if user?.type === 'kepala_sekolah'}
+							<div role="alert" class="alert alert-info mb-4">
+								<Icon name="info" />
+								<span>
+									<strong>{displayUserName}</strong> - Kepala Sekolah
+								</span>
 							</div>
 						{:else if user?.type === 'user'}
+							<div role="alert" class="alert alert-info mb-4">
+								<Icon name="info" />
+								<span>
+									<strong>{displayUserName}</strong> - Guru Mapel
+								</span>
+							</div>
+						{:else if user?.type === 'wali_kelas' && isNonOwnClass}
 							<div role="alert" class="alert alert-info mb-4">
 								<Icon name="info" />
 								<span>
@@ -208,6 +303,13 @@
 								<Icon name="info" />
 								<span>
 									<strong>{displayUserName}</strong> - Wali Asuh
+								</span>
+							</div>
+						{:else if user?.type === 'wali_asrama'}
+							<div role="alert" class="alert alert-info mb-4">
+								<Icon name="info" />
+								<span>
+									<strong>{displayUserName}</strong> - Wali Asrama
 								</span>
 							</div>
 						{/if}

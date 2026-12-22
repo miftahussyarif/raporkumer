@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { invalidate } from '$app/navigation';
+	import { invalidate, preloadData } from '$app/navigation';
 	import FormEnhance from '$lib/components/form-enhance.svelte';
 	import Icon from '$lib/components/icon.svelte';
 	import { jenisKelamin } from '$lib/statics';
 	// deletion handled elsewhere; removed unused modal/toast imports
 	let { data } = $props();
 	let activeTab = $state(0);
+	const totalTabs = 5;
 
 	// openDeleteModal removed — deletion moved to dedicated route/modal
 </script>
@@ -18,17 +19,19 @@
 		await invalidate('app:murid');
 		// navigate back to detail modal first, then dispatch update event
 		history.back();
-		try {
-			const foto = res?.foto ?? null;
-			const id = res?.id ?? data.murid?.id;
-			const t = Date.now();
-			// delay dispatch slightly so the detail modal can mount its listener
-			setTimeout(() => {
-				window.dispatchEvent(new CustomEvent('murid:updated', { detail: { id, foto, t } }));
-			}, 120);
-		} catch {
-			void 0;
-		}
+		const id = res?.id ?? data.murid?.id;
+		if (!id) return;
+		// delay refetch slightly so the detail modal can mount its listener
+		setTimeout(async () => {
+			try {
+				const result = await preloadData('/murid/' + id);
+				if (result.type === 'loaded' && result.status === 200 && result.data?.murid) {
+					window.dispatchEvent(new CustomEvent('murid:updated', { detail: result.data.murid }));
+				}
+			} catch {
+				void 0;
+			}
+		}, 120);
 	}}
 >
 	{#snippet children({ submitting, invalid })}
@@ -83,7 +86,7 @@
 						<fieldset class="fieldset flex-1">
 							<legend class="fieldset-legend">Kelas</legend>
 							<select
-								class="select bg-base-200 dark:bg-base-300 dark:border-none"
+								class="select bg-base-200 dark:bg-base-300 w-full truncate dark:border-none"
 								title="Pilih kelas"
 								name="kelasId"
 								required
@@ -128,7 +131,7 @@
 						<fieldset class="fieldset flex-1">
 							<legend class="fieldset-legend">Jenis Kelamin</legend>
 							<select
-								class="select validator bg-base-200 dark:bg-base-300 w-full dark:border-none"
+								class="select validator bg-base-200 dark:bg-base-300 w-full truncate dark:border-none"
 								name="jenisKelamin"
 								required
 							>
@@ -369,43 +372,93 @@
 						</fieldset>
 					</div>
 				</div>
+
+				<!-- data Wali Asuh -->
+				<input
+					type="radio"
+					bind:group={activeTab}
+					value={4}
+					class="tab"
+					aria-label="Wali Asuh (Opsional)"
+				/>
+				<div class="tab-content bg-base-100 p-4">
+					<div class="flex flex-col gap-2 sm:flex-row">
+						<fieldset class="fieldset flex-1">
+							<legend class="fieldset-legend">Nama Wali Asuh</legend>
+							<input
+								type="text"
+								class="input validator bg-base-200 dark:bg-base-300 w-full dark:border-none"
+								placeholder="Contoh: Budi Santoso"
+								name="waliAsuhNama"
+							/>
+						</fieldset>
+						<fieldset class="fieldset flex-1">
+							<legend class="fieldset-legend"
+								>NIP Wali Asuh <span class="text-xs text-gray-500">(Opsional)</span></legend
+							>
+							<input
+								type="text"
+								class="input bg-base-200 dark:bg-base-300 w-full dark:border-none"
+								placeholder="Contoh: NIP 19940505 201803 1 008"
+								name="waliAsuhNip"
+							/>
+						</fieldset>
+					</div>
+				</div>
 			</div>
 		</div>
-		<div class="border-base-200 mt-4 flex flex-col gap-2 sm:flex-row">
-			<button class="btn btn-soft shadow-none" type="button" onclick={() => history.back()}>
+		<div
+			class="border-base-200 mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end"
+		>
+			<button
+				class="btn btn-soft shadow-none hidden md:inline-flex md:mr-auto"
+				type="button"
+				onclick={() => history.back()}
+			>
 				<Icon name="close-sm" />
 				Batal
 			</button>
 
 			{#if invalid}
 				<button
-					class="btn btn-primary shadow-none"
+					class="btn btn-primary shadow-none max-sm:w-full"
 					type="button"
-					onclick={() => (activeTab = (activeTab + 1) % 4)}
+					onclick={() => (activeTab = (activeTab + 1) % totalTabs)}
 				>
 					<Icon name="double-arrow" class="h-4 w-4" />
 					Selanjutnya
 				</button>
 			{/if}
 
-			<div
-				class="tooltip tooltip-left tooltip-error sm:ml-auto {data.murid?.id}"
-				data-tip={submitting || invalid
-					? 'Ada data lain yang belum terisi, mohon periksa terlebih dahulu!'
-					: ''}
-			>
+			<div class="flex flex-row justify-between gap-2 max-sm:w-full sm:ml-2 md:contents">
 				<button
-					class="btn shadow-none {data.murid?.id ? 'btn-secondary' : 'btn-primary'}"
-					type="submit"
-					disabled={submitting || invalid}
+					class="btn btn-soft shadow-none md:hidden"
+					type="button"
+					onclick={() => history.back()}
 				>
-					{#if submitting}
-						<span class="loading loading-spinner"></span>
-					{:else}
-						<Icon name="save" />
-					{/if}
-					Simpan
+					<Icon name="close-sm" />
+					Batal
 				</button>
+
+				<div
+					class="tooltip tooltip-left tooltip-error {data.murid?.id}"
+					data-tip={submitting || invalid
+						? 'Ada data lain yang belum terisi, mohon periksa terlebih dahulu!'
+						: ''}
+				>
+					<button
+						class="btn shadow-none {data.murid?.id ? 'btn-secondary' : 'btn-primary'}"
+						type="submit"
+						disabled={submitting || invalid}
+					>
+						{#if submitting}
+							<span class="loading loading-spinner"></span>
+						{:else}
+							<Icon name="save" />
+						{/if}
+						Simpan
+					</button>
+				</div>
 			</div>
 		</div>
 	{/snippet}

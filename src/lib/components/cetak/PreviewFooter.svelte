@@ -22,7 +22,11 @@
 		isBiodataSelected = false,
 		isKeasramaanSelected = false,
 		showBgLogo = false,
-		onToggleBgLogo = () => {}
+		onToggleBgLogo = () => {},
+		isJurnalMengajar = false,
+		isBukuTamu = false,
+		isPresensiGuru = false,
+		isLaporanTpp = false
 	}: {
 		hasMurid: boolean;
 		muridCount: number;
@@ -32,7 +36,7 @@
 		isRaporSelected: boolean;
 		tpMode: 'compact' | 'full-desc';
 		onToggleFullTP: (value: 'compact' | 'full-desc') => void;
-		onSetKriteria: (cukup: number, baik: number) => void;
+		onSetKriteria: (cukup: number | null, baik: number | null) => void;
 		kritCukup: number;
 		kritBaik: number;
 		kelasId: string | number | null;
@@ -40,6 +44,10 @@
 		isKeasramaanSelected?: boolean;
 		showBgLogo?: boolean;
 		onToggleBgLogo?: (value: boolean) => void;
+		isJurnalMengajar?: boolean;
+		isBukuTamu?: boolean;
+		isPresensiGuru?: boolean;
+		isLaporanTpp?: boolean;
 	} = $props();
 
 	async function handleDeleteBg() {
@@ -72,7 +80,7 @@
 
 	function handleUploadBg() {
 		showModal({
-			title: `Unggah Background Piagam — Template ${selectedTemplate}`,
+			title: `Unggah Background Piagam: Template ${selectedTemplate}`,
 			body: PiagamBgUploadBody,
 			bodyProps: {
 				template: selectedTemplate,
@@ -127,7 +135,18 @@
 </script>
 
 <div class="mt-4 flex flex-col gap-3 text-sm sm:flex-row sm:items-center sm:justify-between">
-	{#if hasMurid}
+	{#if isJurnalMengajar}
+		<p>Default preview satu semester dari tanggal masuk sekolah sampai tanggal bagi rapor.</p>
+	{:else if isBukuTamu}
+		<p>Preview daftar buku tamu berdasarkan rentang tanggal yang dipilih.</p>
+	{:else if isPresensiGuru}
+		<p>Preview daftar hadir guru (format bulanan) berdasarkan bulan dan tahun yang dipilih.</p>
+	{:else if isLaporanTpp}
+		<p>
+			Unduh Laporan TPP (format Excel) berdasarkan bulan, tahun, dan status kepegawaian yang
+			dipilih.
+		</p>
+	{:else if hasMurid}
 		<p>
 			Terdapat <strong>{muridCount}</strong> murid di kelas ini. Download dokumen dalam bentuk PDF bisa
 			dilakukan per murid atau semuanya dalam satu file.
@@ -140,73 +159,90 @@
 	{/if}
 	<div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
 		{#if isPiagamSelected}
-			<button
-				class="btn btn-sm btn-error btn-soft shadow-none"
-				type="button"
-				onclick={handleDeleteBg}
-			>
-				<Icon name="del" />
-				Hapus BG
-			</button>
-			<button class="btn btn-sm btn-soft shadow-none" type="button" onclick={handleUploadBg}>
-				<Icon name="image" />
-				Ganti BG
-			</button>
+			<div class="max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 sm:contents">
+				<button
+					class="btn btn-sm btn-error btn-soft shadow-none max-sm:w-full"
+					type="button"
+					onclick={handleDeleteBg}
+				>
+					<Icon name="del" />
+					Hapus BG
+				</button>
+				<button
+					class="btn btn-sm btn-soft shadow-none max-sm:w-full"
+					type="button"
+					onclick={handleUploadBg}
+				>
+					<Icon name="image" />
+					Ganti BG
+				</button>
+			</div>
 		{/if}
 
 		{#if isRaporSelected}
-			<button
-				class="btn btn-sm btn-soft shadow-none"
-				type="button"
-				title="Download Berita Acara"
-				disabled={!kelasId || isDownloadingBA}
-				onclick={handleDownloadBA}
-			>
-				<Icon name="download" />
-				BA
-			</button>
-			<button
-				class="btn btn-sm btn-soft shadow-none"
-				type="button"
-				title="Atur Kriteria"
-				onclick={() => {
-					showModal({
-						title: 'Atur Kriteria Penilaian Intrakurikuler',
-						body: AturKriteriaModal,
-						dismissible: true,
-						onPositive: {
-							label: 'Simpan',
-							action: ({ close }: { close: () => void }) => {
-								// read inputs from dialog DOM
-								const cuk = document.getElementById('krit-cukup') as HTMLInputElement | null;
-								const baik = document.getElementById('krit-baik') as HTMLInputElement | null;
-								let cval = 85;
-								let bval = 95;
-								if (cuk) cval = Math.round(Number(cuk.value) || cval);
-								if (baik) bval = Math.round(Number(baik.value) || bval);
-								if (bval < cval) {
-									const tmp = bval;
-									bval = cval;
-									cval = tmp;
+			<div class="max-sm:grid max-sm:grid-cols-2 max-sm:gap-2 sm:contents">
+				<button
+					class="btn btn-sm btn-soft shadow-none max-sm:w-full"
+					type="button"
+					title="Download Berita Acara"
+					disabled={!kelasId || isDownloadingBA}
+					onclick={handleDownloadBA}
+				>
+					<Icon name="download" />
+					BA
+				</button>
+				<button
+					class="btn btn-sm btn-soft shadow-none max-sm:w-full"
+					type="button"
+					title="Atur Kriteria"
+					onclick={() => {
+						showModal({
+							title: 'Atur Kriteria Penilaian Intrakurikuler',
+							body: AturKriteriaModal,
+							dismissible: true,
+							onPositive: {
+								label: 'Simpan',
+								action: ({ close }: { close: () => void }) => {
+									const clearEl = document.getElementById('krit-clear') as HTMLInputElement | null;
+									if (clearEl?.checked) {
+										onSetKriteria(null, null);
+										close();
+										return;
+									}
+									// read inputs from dialog DOM
+									const cuk = document.getElementById('krit-cukup') as HTMLInputElement | null;
+									const baik = document.getElementById('krit-baik') as HTMLInputElement | null;
+									let cval = 85;
+									let bval = 95;
+									if (cuk) cval = Math.round(Number(cuk.value) || cval);
+									if (baik) bval = Math.round(Number(baik.value) || bval);
+									if (bval < cval) {
+										const tmp = bval;
+										bval = cval;
+										cval = tmp;
+									}
+									onSetKriteria(cval, bval);
+									close();
 								}
-								onSetKriteria(cval, bval);
-								close();
-							}
-						},
-						bodyProps: { cukupUpper: kritCukup, baikUpper: kritBaik },
-						// show cancel button too
-						onNegative: { label: 'Batal' }
-					});
-				}}
-			>
-				<Icon name="gear" />
-				Kriteria
-			</button>
+							},
+							bodyProps: { cukupUpper: kritCukup, baikUpper: kritBaik },
+							// show cancel button too
+							onNegative: { label: 'Batal' }
+						});
+					}}
+				>
+					<Icon name="gear" />
+					Kriteria
+				</button>
+			</div>
+		{/if}
+
+		{#if isRaporSelected || isKeasramaanSelected}
 			<div class="flex flex-row gap-2">
 				<label class="sr-only" for="tp-mode-select">TP mode</label>
 				<select
 					id="tp-mode-select"
-					class="select select-sm dark:bg-base-200 w-full sm:w-35 dark:border-none"
+					class="select select-sm dark:bg-base-300 bg-base-200 w-full truncate sm:w-35 dark:border-none"
 					value={tpMode}
 					onchange={(e) => {
 						const val = (e.target as HTMLSelectElement).value as 'compact' | 'full-desc';
@@ -241,25 +277,6 @@
 		{/if}
 
 		{#if isBiodataSelected}
-			<label class="swap whitespace-nowrap shadow-none">
-				<input
-					type="checkbox"
-					checked={showBgLogo}
-					onchange={(e) => onToggleBgLogo((e.currentTarget as HTMLInputElement).checked)}
-				/>
-				<div
-					class="btn btn-soft swap-on btn-sm shadow-none"
-					title="Tambahkan watermark logo sekolah"
-				>
-					BG OFF
-				</div>
-				<div class="btn btn-soft swap-off btn-sm shadow-none" title="Hapus watermark logo sekolah">
-					BG ON
-				</div>
-			</label>
-		{/if}
-
-		{#if isKeasramaanSelected}
 			<label class="swap whitespace-nowrap shadow-none">
 				<input
 					type="checkbox"

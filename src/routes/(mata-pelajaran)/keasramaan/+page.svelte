@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import Icon from '$lib/components/icon.svelte';
-	import { showModal } from '$lib/components/global-modal.svelte';
 	import ImportMatevDialog from '$lib/components/keasramaan/import-matev-dialog.svelte';
 	import MataEvaluasiDisplay from '$lib/components/keasramaan/MataEvaluasiDisplay.svelte';
 
@@ -15,6 +16,8 @@
 	}
 
 	let { data } = $props<{ data: Record<string, unknown> }>();
+
+	let importMatevOpen = $state(false);
 
 	const mataEvaluasi = $derived((data.mataEvaluasi as MataEvaluasi[]) ?? []);
 	const tableReady = $derived((data.tableReady as boolean) ?? true);
@@ -30,10 +33,18 @@
 			: '-'
 	);
 
-	// eslint-disable-next-line svelte/no-navigation-without-resolve
-	const navigateToMatEval = () => goto('/keasramaan/mata-evaluasi');
+	const canEdit = $derived.by(() => {
+		const u = page.data.user as { type?: string } | null | undefined;
+		return u?.type !== 'user';
+	});
+
+	const navigateToMatEval = () => {
+		if (!canEdit) return;
+		goto(resolve('/keasramaan/mata-evaluasi'));
+	};
 
 	const handleExport = async () => {
+		if (!canEdit) return;
 		try {
 			const response = await fetch('/api/keasramaan/export', {
 				method: 'POST'
@@ -88,11 +99,12 @@
 			<p class="text-base-content/70 text-sm">Kelas aktif: {kelasLabel}</p>
 		</div>
 		<!-- Tombol untuk mengelola mata evaluasi -->
-		<div class="flex flex-row">
+		<div class="flex flex-row max-sm:w-full">
 			<button
 				type="button"
-				class="btn btn-soft rounded-r-none shadow-none"
+				class="btn btn-soft rounded-r-none shadow-none max-sm:flex-1"
 				title="Kelola mata evaluasi keasramaan"
+				disabled={!canEdit}
 				onclick={navigateToMatEval}
 			>
 				<Icon name="edit" />
@@ -104,7 +116,8 @@
 					type="button"
 					tabindex="0"
 					class="btn btn-soft rounded-l-none shadow-none"
-					aria-disabled="false"
+					disabled={!canEdit}
+					aria-disabled={!canEdit}
 				>
 					<Icon name="down" />
 				</button>
@@ -116,13 +129,9 @@
 						<button
 							type="button"
 							class="w-full text-left"
-							aria-disabled="false"
-							onclick={() =>
-								showModal({
-									title: 'Impor Matev',
-									body: ImportMatevDialog,
-									dismissible: true
-								})}
+							disabled={!canEdit}
+							aria-disabled={!canEdit}
+							onclick={() => (importMatevOpen = true)}
 						>
 							<Icon name="import" />
 							Impor Matev
@@ -132,7 +141,8 @@
 						<button
 							type="button"
 							class="w-full text-left"
-							aria-disabled="false"
+							disabled={!canEdit}
+							aria-disabled={!canEdit}
 							onclick={handleExport}
 						>
 							<Icon name="export" />
@@ -154,5 +164,6 @@
 	{/if}
 
 	<!-- Daftar Mata Evaluasi dengan Tabel Individual -->
-	<MataEvaluasiDisplay {mataEvaluasi} {tableReady} />
+	<MataEvaluasiDisplay {mataEvaluasi} {tableReady} {canEdit} />
+	<ImportMatevDialog bind:open={importMatevOpen} />
 </div>

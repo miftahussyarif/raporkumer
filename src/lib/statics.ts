@@ -21,7 +21,10 @@ export const jenjangPendidikanSederajat: Record<
 		{ key: 'srma', label: 'Sekolah Rakyat Menengah Atas (SRMA)' }
 	],
 	slb: [{ key: 'slb', label: 'Sekolah Luar Biasa (SLB)' }],
-	pkbm: [{ key: 'pkbm', label: 'Pusat Kegiatan Belajar Masyarakat (PKBM)' }],
+	pkbm: [
+		{ key: 'pkbm', label: 'Pusat Kegiatan Belajar Masyarakat (PKBM)' },
+		{ key: 'skb', label: 'Sanggar Kegiatan Belajar (SKB)' }
+	],
 	srt: [{ key: 'srt', label: 'Sekolah Rakyat Terintegrasi (SRT)' }]
 };
 
@@ -47,16 +50,52 @@ export const nauganHeaderByKey: Record<NauganKey, [string, string]> = {
 	kemenag: ['KEMENTERIAN AGAMA', 'REPUBLIK INDONESIA']
 };
 
+const KOP_FALLBACK = '\u2014';
+
+/**
+ * Baris kop surat dinas berdasarkan jenjang/varian sekolah.
+ * - Sekolah Rakyat (srd/srmp/srma/srt): hanya naungan, tanpa baris dinas.
+ * - SLB/SMA/SMK: Pemerintah {provinsi} + Dinas Pendidikan dan Kebudayaan.
+ * - Madrasah (mi/mts/ma/mak): naungan + Kantor Kemenag {kabupaten}.
+ * - Selain itu: Pemerintah {kabupaten} + Dinas Pendidikan dan Kebudayaan.
+ */
+export function getKopSuratLines(input: {
+	jenjangVariant?: string | null;
+	naungan?: NauganKey | null;
+	kabupaten: string;
+	provinsi?: string | null;
+}): string[] {
+	const variant = input.jenjangVariant ?? '';
+	const upper = (v: string | null | undefined) => (v ? v.toUpperCase() : KOP_FALLBACK);
+	const kabupaten = upper(input.kabupaten);
+	const provinsi = upper(input.provinsi);
+	const naunganLabel = upper(nauganLabelByKey[input.naungan ?? 'kemendikbud']);
+
+	if (['srd', 'srmp', 'srma', 'srt'].includes(variant)) {
+		return [naunganLabel];
+	}
+	if (['slb', 'sma', 'smk'].includes(variant)) {
+		const daerah = provinsi === KOP_FALLBACK ? kabupaten : provinsi;
+		return [`PEMERINTAH ${daerah}`, 'DINAS PENDIDIKAN DAN KEBUDAYAAN'];
+	}
+	if (['mi', 'mts', 'ma', 'mak'].includes(variant)) {
+		return [naunganLabel, `KANTOR KEMENAG ${kabupaten}`];
+	}
+	return [`PEMERINTAH ${kabupaten}`, 'DINAS PENDIDIKAN DAN KEBUDAYAAN'];
+}
+
 export const jenisKelamin: Record<Murid['jenisKelamin'], string> = {
 	L: 'Laki-laki',
 	P: 'Perempuan'
 };
 
 export const jenisMapel: Record<MataPelajaran['jenis'], string> = {
+	belum_dipetakan: 'Belum Dipetakan',
 	wajib: 'Mata Pelajaran Wajib',
 	pilihan: 'Mata Pelajaran Pilihan',
 	mulok: 'Muatan Lokal',
-	kejuruan: 'Kejuruan'
+	kejuruan: 'Kejuruan',
+	pemberdayaan: 'Muatan Pemberdayaan dan Keterampilan'
 };
 
 export const agamaMapelOptions = [
@@ -66,7 +105,12 @@ export const agamaMapelOptions = [
 	{ key: 'katolik', label: 'Katolik', name: 'Pendidikan Agama Katolik dan Budi Pekerti' },
 	{ key: 'buddha', label: 'Buddha', name: 'Pendidikan Agama Buddha dan Budi Pekerti' },
 	{ key: 'hindu', label: 'Hindu', name: 'Pendidikan Agama Hindu dan Budi Pekerti' },
-	{ key: 'konghuchu', label: 'Konghuchu', name: 'Pendidikan Agama Konghuchu dan Budi Pekerti' }
+	{ key: 'konghuchu', label: 'Konghuchu', name: 'Pendidikan Agama Konghuchu dan Budi Pekerti' },
+	{
+		key: 'kepercayaan',
+		label: 'Kepercayaan',
+		name: 'Pendidikan Kepercayaan terhadap Tuhan YME dan Budi Pekerti'
+	}
 ] as const;
 
 export type AgamaMapelKey = (typeof agamaMapelOptions)[number]['key'];
@@ -74,9 +118,10 @@ export type AgamaMapelKey = (typeof agamaMapelOptions)[number]['key'];
 export const agamaParentOption = agamaMapelOptions[0];
 export const agamaVariantOptions = agamaMapelOptions.filter((option) => option.key !== 'umum');
 export const agamaParentName = agamaParentOption.name;
-export const agamaVariantNames = agamaVariantOptions.map((option) => option.name);
+// Widened to string[] so list membership checks (includes/inArray) accept plain strings.
+export const agamaVariantNames: string[] = agamaVariantOptions.map((option) => option.name);
 
-export const agamaMapelNames = agamaMapelOptions.map((option) => option.name);
+export const agamaMapelNames: string[] = agamaMapelOptions.map((option) => option.name);
 
 export const agamaMapelLabelByName = agamaMapelOptions.reduce<Record<string, string>>(
 	(acc, option) => {

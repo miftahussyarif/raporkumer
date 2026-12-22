@@ -5,6 +5,10 @@
 @plugin '@tailwindcss/typography';
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+@theme {
+	--breakpoint-ssm: 480px;
+}
+
 @utility prose {
 	:root & {
 		:where(code):not(pre > code) {
@@ -24,6 +28,10 @@ a[data-preloading] {
 }
 
 @layer components {
+	.fab {
+		@apply fixed z-50;
+	}
+
 	.select-ellipsis {
 		max-width: min(100vw, 20rem);
 	}
@@ -55,4 +63,15 @@ a[data-preloading] {
 		transparent 1px,
 		transparent 12px
 	);
+}
+
+[data-theme='dark'] .badge-neutral {
+	color: white;
+}
+
+/* Avoid cursor flicker to the default pointer while a long drag crosses
+   elements that set their own cursor (the DnD helper adds this class). */
+html.rapkumer-dragging,
+html.rapkumer-dragging * {
+	cursor: grabbing !important;
 }

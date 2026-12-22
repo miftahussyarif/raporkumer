@@ -4,15 +4,17 @@
 	import DeleteSekolahModal, {
 		type DeleteSekolahModalHandle
 	} from '$lib/components/sekolah/delete-sekolah-modal.svelte';
+	import SekolahModals from '$lib/components/sekolah/modals.svelte';
 	import type { SekolahCard } from '$lib/components/sekolah/types';
 	import { jenjangPendidikanSederajat, nauganLabelByKey } from '$lib/statics.js';
+	import { modalRoute } from '$lib/utils';
 
 	import { page } from '$app/state';
 
 	// single permission for sekolah management
 	let canSekolahManage = $derived.by(() => {
 		const perms = (page.data.user ?? { permissions: [] }).permissions ?? [];
-		return (perms as string[]).includes('sekolah_manage');
+		return (perms as string[]).includes('informasi_umum_sekolah');
 	});
 
 	let { data } = $props();
@@ -72,7 +74,7 @@
 	}
 </script>
 
-<div class="flex flex-col gap-6">
+<div class="flex flex-col gap-4">
 	{#if sortedSekolahList.length}
 		{#each sortedSekolahList as sekolah (sekolah.id)}
 			<div class="card bg-base-100 rounded-box shadow-md">
@@ -197,10 +199,58 @@
 							</div>
 						</div>
 
-						<div class="mt-8 flex flex-col justify-end gap-2 md:flex-row">
+						<div class="mt-8 flex flex-col justify-between gap-2 md:flex-row">
+							<div class="flex flex-col gap-2 order-1 md:order-2 md:flex-row">
+								<a
+									href="/sekolah/form/sync-dapodik"
+									use:modalRoute={'sync-dapodik'}
+									class="btn btn-soft shadow-none {!canSekolahManage
+										? 'pointer-events-none opacity-50'
+										: ''}"
+									aria-label="Sync Dapodik"
+									aria-disabled={!canSekolahManage}
+									title={!canSekolahManage
+										? 'Anda tidak memiliki izin untuk sinkronisasi Dapodik'
+										: ''}
+								>
+									<Icon name="dapodik" />
+									Sync Dapodik
+								</a>
+								<div class="grid grid-cols-2 gap-2 md:flex md:flex-row">
+									<a
+										href={`/sekolah/tahun-ajaran?sekolahId=${sekolah.id}`}
+										class="btn btn-soft shadow-none {!canSekolahManage
+											? 'pointer-events-none opacity-50'
+											: ''}"
+										aria-label="Lihat tahun ajaran"
+										aria-disabled={!canSekolahManage}
+										title={!canSekolahManage
+											? 'Anda tidak memiliki izin untuk melihat Tahun Ajaran'
+											: ''}
+									>
+										<Icon name="calendar" />
+										<span class="ssm:hidden">TA</span>
+										<span class="hidden ssm:inline">Tahun Ajaran</span>
+									</a>
+									<a
+										href={`/sekolah/form?sekolahId=${sekolah.id}`}
+										class="btn btn-soft shadow-none {!canSekolahManage
+											? 'pointer-events-none opacity-50'
+											: ''}"
+										aria-label="Edit data sekolah"
+										aria-disabled={!canSekolahManage}
+										title={!canSekolahManage
+											? 'Anda tidak memiliki izin untuk mengedit data sekolah'
+											: ''}
+									>
+										<Icon name="edit" />
+										Edit Sekolah
+									</a>
+								</div>
+							</div>
 							<button
 								type="button"
-								class="btn btn-error btn-soft shadow-none"
+								class="btn btn-error btn-soft shadow-none order-2 mt-4 md:order-1 md:mt-0"
 								aria-label="hapus sekolah"
 								onclick={() => openDeleteSekolah(sekolah)}
 								disabled={!canSekolahManage}
@@ -210,34 +260,6 @@
 								<Icon name="del" />
 								Hapus Sekolah
 							</button>
-							<a
-								href={`/sekolah/tahun-ajaran?sekolahId=${sekolah.id}`}
-								class="btn btn-soft shadow-none {!canSekolahManage
-									? 'pointer-events-none opacity-50'
-									: ''}"
-								aria-label="Lihat tahun ajaran"
-								aria-disabled={!canSekolahManage}
-								title={!canSekolahManage
-									? 'Anda tidak memiliki izin untuk melihat Tahun Ajaran'
-									: ''}
-							>
-								<Icon name="calendar" />
-								Tahun Ajaran
-							</a>
-							<a
-								href={`/sekolah/form?sekolahId=${sekolah.id}`}
-								class="btn btn-soft shadow-none {!canSekolahManage
-									? 'pointer-events-none opacity-50'
-									: ''}"
-								aria-label="Edit data sekolah"
-								aria-disabled={!canSekolahManage}
-								title={!canSekolahManage
-									? 'Anda tidak memiliki izin untuk mengedit data sekolah'
-									: ''}
-							>
-								<Icon name="edit" />
-								Edit Sekolah
-							</a>
 						</div>
 					</div>
 				</div>
@@ -268,3 +290,4 @@
 </div>
 
 <DeleteSekolahModal bind:this={deleteModalRef} />
+<SekolahModals />

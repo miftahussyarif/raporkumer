@@ -67,8 +67,8 @@
 								<div class="flex flex-col gap-1">
 									<h3 class="text-xl font-bold">Hapus kelas?</h3>
 									<p class="text-base-content/70 text-sm">
-										Yakin ingin menghapus kelas <span class="font-semibold">{kelas.nama}</span> dari
-										daftar rombel?
+										Yakin ingin menghapus kelas <span class="font-semibold">{kelas.nama}</span> dari daftar
+										rombel?
 									</p>
 								</div>
 							</div>
@@ -161,7 +161,7 @@
 							</div>
 						</section>
 						<footer class="border-base-300 bg-base-100 shrink-0 border-t p-4">
-							<div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
+							<div class="modal-action">
 								<button class="btn btn-soft shadow-none sm:w-auto" type="button" onclick={close}>
 									Batal
 								</button>

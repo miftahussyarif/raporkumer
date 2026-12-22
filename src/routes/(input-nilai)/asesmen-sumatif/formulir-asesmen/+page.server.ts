@@ -4,6 +4,7 @@ import {
 	tableAsesmenSumatif,
 	tableAsesmenSumatifTujuan,
 	tableFeatureUnlock,
+	tableKelas,
 	tableMataPelajaran,
 	tableMurid,
 	tableTujuanPembelajaran
@@ -12,58 +13,24 @@ import { unflattenFormData } from '$lib/utils';
 import { fail, error, redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import { authority } from '../../../pengguna/utils.server';
+import {
+	buildGuruMapelPicker,
+	buildMapelPicker,
+	namaVarianUntukMurid
+} from '$lib/server/mapel-picker';
+import { bolehAksesMapel, getAksesMapelUser, needsMapelFilter } from '$lib/server/mapel-access';
 
 const CHEAT_FEATURE_KEY = 'cheat-asesmen-sumatif';
 
 const DEFAULT_LINGKUP = 'Tanpa lingkup materi';
 
-function normalizeLingkup(value: string | null | undefined) {
-	const trimmed = value?.trim();
-	return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_LINGKUP;
-}
-
-// Agama subject handling (same mapping used elsewhere in the app)
-function normalizeText(value: string | null | undefined) {
+function normalize(value: string | null | undefined) {
 	return value?.trim().toLowerCase() ?? '';
 }
 
-const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
-const PKS_BASE_SUBJECT = 'Pendalaman Kitab Suci';
-const AGAMA_VARIANT_MAP: Record<string, string> = {
-	islam: 'Pendidikan Agama Islam dan Budi Pekerti',
-	kristen: 'Pendidikan Agama Kristen dan Budi Pekerti',
-	protestan: 'Pendidikan Agama Kristen dan Budi Pekerti',
-	katolik: 'Pendidikan Agama Katolik dan Budi Pekerti',
-	katholik: 'Pendidikan Agama Katolik dan Budi Pekerti',
-	hindu: 'Pendidikan Agama Hindu dan Budi Pekerti',
-	budha: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	buddha: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	buddhist: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	khonghucu: 'Pendidikan Agama Khonghucu dan Budi Pekerti',
-	'khong hu cu': 'Pendidikan Agama Khonghucu dan Budi Pekerti',
-	konghucu: 'Pendidikan Agama Khonghucu dan Budi Pekerti'
-};
-const PKS_VARIANT_MAP: Record<string, string> = {
-	islam: 'Pendalaman Kitab Suci Islam',
-	kristen: 'Pendalaman Kitab Suci Kristen',
-	protestan: 'Pendalaman Kitab Suci Kristen',
-	katolik: 'Pendalaman Kitab Suci Katolik',
-	kathholik: 'Pendalaman Kitab Suci Katolik',
-	hindu: 'Pendalaman Kitab Suci Hindu',
-	budha: 'Pendalaman Kitab Suci Buddha',
-	buddha: 'Pendalaman Kitab Suci Buddha',
-	buddhist: 'Pendalaman Kitab Suci Buddha',
-	khonghucu: 'Pendalaman Kitab Suci Khonghucu',
-	'khong hu cu': 'Pendalaman Kitab Suci Khonghucu',
-	konghucu: 'Pendalaman Kitab Suci Khonghucu'
-};
-function resolveAgamaVariantName(agama: string | null | undefined) {
-	const normalized = normalizeText(agama);
-	return AGAMA_VARIANT_MAP[normalized] ?? null;
-}
-function resolvePksVariantName(agama: string | null | undefined) {
-	const normalized = normalizeText(agama);
-	return PKS_VARIANT_MAP[normalized] ?? null;
+function normalizeLingkup(value: string | null | undefined) {
+	const trimmed = value?.trim();
+	return trimmed && trimmed.length > 0 ? trimmed : DEFAULT_LINGKUP;
 }
 
 function normalizeScore(value: number | null | undefined) {
@@ -148,14 +115,9 @@ function deriveLingkupBobot(
 	return result;
 }
 
-export async function load({ url, locals, depends }) {
-	// Permission check: Allow admin, wali_kelas, wali_asuh, and users with rapor_manage
-	const userType = (locals.user as { type?: string } | null)?.type;
-	if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-		authority('rapor_manage');
-	}
-
+export async function load({ url, locals, depends, parent }) {
 	depends('app:asesmen-sumatif/formulir');
+	const { user: enrichedUser, kelasAktif } = await parent();
 	const muridIdParam = url.searchParams.get('murid_id');
 	const mapelIdParam = url.searchParams.get('mapel_id');
 
@@ -189,25 +151,16 @@ export async function load({ url, locals, depends }) {
 		throw error(404, 'Mata pelajaran tidak ditemukan untuk murid ini.');
 	}
 
-	// If the requested mapel is the agama or PKS parent, try to resolve the student's
-	// religion-specific variant in the same kelas and redirect to it so the
-	// form is locked to the correct variant.
-	const isAgamaParent = normalizeText(mapel.nama) === normalizeText(AGAMA_BASE_SUBJECT);
-	const isPksParent = normalizeText(mapel.nama) === normalizeText(PKS_BASE_SUBJECT);
-
-	if (isAgamaParent || isPksParent) {
-		const variantName = isAgamaParent
-			? resolveAgamaVariantName(murid.agama)
-			: resolvePksVariantName(murid.agama);
-		if (variantName) {
-			// fetch kelas mapels and try to find the variant
+	// Backstop varian agama/PKS: mapel induk maupun varian selalu dialihkan ke
+	// varian sesuai agama murid (menutup akses URL langsung varian yang salah).
+	{
+		const targetVariant = namaVarianUntukMurid(mapel.nama, murid.agama);
+		if (targetVariant && normalize(targetVariant) !== normalize(mapel.nama)) {
 			const kelasMapels = await db.query.tableMataPelajaran.findMany({
 				columns: { id: true, nama: true, kelasId: true },
 				where: eq(tableMataPelajaran.kelasId, murid.kelasId)
 			});
-			const variantRecord = kelasMapels.find(
-				(r) => normalizeText(r.nama) === normalizeText(variantName)
-			);
+			const variantRecord = kelasMapels.find((r) => normalize(r.nama) === normalize(targetVariant));
 			if (variantRecord) {
 				const params = new URLSearchParams();
 				params.set('murid_id', String(murid.id));
@@ -215,6 +168,46 @@ export async function load({ url, locals, depends }) {
 				throw redirect(303, `${url.pathname}?${params.toString()}`);
 			}
 		}
+	}
+
+	// Permission check: Allow admin, kepala_sekolah, wali_asuh unconditionally.
+	// wali_kelas on own class gets full access; on non-own class and user (guru mapel),
+	// restrict to assigned mata pelajaran only.
+	const smUserType = (locals.user as { type?: string } | null)?.type;
+	if (smUserType !== 'admin' && smUserType !== 'kepala_sekolah' && smUserType !== 'wali_asuh') {
+		if (needsMapelFilter(enrichedUser, kelasAktif?.id ?? null) && locals.user?.id) {
+			const boleh = await bolehAksesMapel(locals.user, mapel);
+			if (!boleh) {
+				throw redirect(303, '/forbidden?required=mapel_id');
+			}
+		} else if (smUserType !== 'wali_kelas') {
+			authority('input_nilai_asesmen_sumatif');
+		}
+	}
+
+	// Daftar mapel kelas untuk select pindah mapel di form (pola halaman daftar).
+	// Varian agama/PKS digabung; label memakai namaLokal fallback nama.
+	// Guru mapel ('user') hanya melihat mapel yang di-assign kepadanya.
+	const mapelRows = await db.query.tableMataPelajaran.findMany({
+		columns: { id: true, nama: true, namaLokal: true },
+		where: eq(tableMataPelajaran.kelasId, murid.kelasId),
+		orderBy: asc(tableMataPelajaran.nama)
+	});
+	const guruUser = needsMapelFilter(enrichedUser, kelasAktif?.id ?? null)
+		? (locals.user as { id?: number; mataPelajaranId?: number | null } | null)
+		: null;
+	let picker;
+	if (guruUser?.id) {
+		const akses = await getAksesMapelUser(
+			{
+				id: guruUser.id,
+				mataPelajaranId: guruUser.mataPelajaranId
+			},
+			murid.kelasId
+		);
+		picker = buildGuruMapelPicker(mapelRows, akses.ids, akses.names, mapel.id);
+	} else {
+		picker = buildMapelPicker(mapelRows, mapel.id);
 	}
 
 	const featureUnlock = await db.query.tableFeatureUnlock.findFirst({
@@ -263,7 +256,8 @@ export async function load({ url, locals, depends }) {
 			sasTes: true,
 			sasNonTes: true,
 			sas: true,
-			nilaiAkhir: true
+			nilaiAkhir: true,
+			nilaiAkhirRts: true
 		},
 		where: and(
 			eq(tableAsesmenSumatif.muridId, murid.id),
@@ -289,6 +283,9 @@ export async function load({ url, locals, depends }) {
 	return {
 		meta,
 		murid: { id: murid.id, nama: murid.nama },
+		kelasId: murid.kelasId,
+		mapelList: picker.mapelList,
+		pickerMapelId: picker.pickerMapelId,
 		mapel: { id: mapel.id, nama: mapel.nama, kkm: mapel.kkm ?? 0 },
 		hasTujuan: entries.length > 0,
 		hasLingkupComplete,
@@ -298,6 +295,10 @@ export async function load({ url, locals, depends }) {
 			lingkup: Number(locals.sekolah?.sumatifBobotLingkup ?? 60),
 			sts: Number(locals.sekolah?.sumatifBobotSts ?? 20),
 			sas: Number(locals.sekolah?.sumatifBobotSas ?? 20)
+		},
+		sumatifWeightsRts: {
+			lingkup: Number(locals.sekolah?.sumatifBobotRtsLingkup ?? 70),
+			sts: Number(locals.sekolah?.sumatifBobotRtsSts ?? 30)
 		},
 		initialScores: {
 			naLingkup: normalizeScore(sumatifRecord?.naLingkup ?? null),
@@ -314,12 +315,10 @@ export async function load({ url, locals, depends }) {
 
 export const actions = {
 	save: async ({ request, locals }) => {
-		// Permission check: Allow admin, wali_kelas, wali_asuh, and users with rapor_manage
-		const userType = (locals.user as { type?: string } | null)?.type;
-		if (userType !== 'admin' && userType !== 'wali_kelas' && userType !== 'wali_asuh') {
-			authority('rapor_manage');
-		}
-
+		// The first save can arrive before the page-load ensure has run (notably
+		// after importing an older database). Ensure all assessment tables and
+		// columns exist before any validation or transaction touches them.
+		await ensureAsesmenSumatifSchema();
 		const formPayload = unflattenFormData<{
 			muridId?: string;
 			mapelId?: string;
@@ -352,15 +351,43 @@ export const actions = {
 		}
 
 		const mapel = await db.query.tableMataPelajaran.findFirst({
-			columns: { id: true, kelasId: true },
+			columns: { id: true, kelasId: true, nama: true },
 			where: eq(tableMataPelajaran.id, mapelId)
 		});
-
 		if (!mapel || mapel.kelasId !== murid.kelasId) {
 			return fail(404, { fail: 'Mata pelajaran tidak ditemukan.' });
 		}
 
-		await ensureAsesmenSumatifSchema();
+		// Permission check: Allow admin, kepala_sekolah, wali_asuh unconditionally.
+		// wali_kelas on own class gets full access; on non-own class and user (guru mapel),
+		// restrict to assigned mata pelajaran only.
+		const saveSmUserType = (locals.user as { type?: string } | null)?.type;
+		if (
+			saveSmUserType !== 'admin' &&
+			saveSmUserType !== 'kepala_sekolah' &&
+			saveSmUserType !== 'wali_asuh'
+		) {
+			let needsMapelCheck = saveSmUserType === 'user';
+			if (saveSmUserType === 'wali_kelas' && locals.user) {
+				const pegawaiId = (locals.user as { pegawaiId?: number | null }).pegawaiId;
+				if (!pegawaiId) {
+					return fail(403, { fail: 'Anda tidak memiliki akses ke mata pelajaran ini.' });
+				}
+				const ownKelas = await db.query.tableKelas.findFirst({
+					columns: { id: true },
+					where: and(eq(tableKelas.id, mapel.kelasId), eq(tableKelas.waliKelasId, pegawaiId))
+				});
+				if (!ownKelas) needsMapelCheck = true;
+			}
+			if (needsMapelCheck && locals.user?.id) {
+				const boleh = await bolehAksesMapel(locals.user, mapel);
+				if (!boleh) {
+					return fail(403, { fail: 'Anda tidak memiliki akses ke mata pelajaran ini.' });
+				}
+			} else if (saveSmUserType !== 'wali_kelas') {
+				authority('input_nilai_asesmen_sumatif');
+			}
+		}
 
 		const tujuanList = await db.query.tableTujuanPembelajaran.findMany({
 			columns: { id: true, lingkupMateri: true, bobot: true },
@@ -485,6 +512,25 @@ export const actions = {
 			sas = Math.round((sum / sasValues.length) * 100) / 100;
 		}
 
+		// Compute nilaiAkhirRTS using RTS bobot (lingkup + STS only, no SAS)
+		const rtsBobotLingkup = Number(locals.sekolah?.sumatifBobotRtsLingkup ?? 70);
+		const rtsBobotSts = Number(locals.sekolah?.sumatifBobotRtsSts ?? 30);
+
+		let nilaiAkhirRts: number | null = null;
+		let weightedRts = 0;
+		let totalWeightRts = 0;
+		if (naLingkup != null) {
+			weightedRts += naLingkup * rtsBobotLingkup;
+			totalWeightRts += rtsBobotLingkup;
+		}
+		if (sts != null) {
+			weightedRts += sts * rtsBobotSts;
+			totalWeightRts += rtsBobotSts;
+		}
+		if (totalWeightRts > 0) {
+			nilaiAkhirRts = Math.round((weightedRts / totalWeightRts) * 100) / 100;
+		}
+
 		// Compute final nilaiAkhir using sekolah-level weights (fallback to 60/20/20)
 		// Base sekolah weights
 		const baseWeights = {
@@ -590,6 +636,7 @@ export const actions = {
 					sasNonTes,
 					sas,
 					nilaiAkhir,
+					nilaiAkhirRts,
 					updatedAt: now
 				})
 				.onConflictDoUpdate({
@@ -603,6 +650,7 @@ export const actions = {
 						sasNonTes,
 						sas,
 						nilaiAkhir,
+						nilaiAkhirRts,
 						updatedAt: now
 					}
 				});
@@ -623,7 +671,8 @@ export const actions = {
 					sasTes,
 					sasNonTes,
 					sas,
-					nilaiAkhir
+					nilaiAkhir,
+					nilaiAkhirRts
 				}
 			}
 		};

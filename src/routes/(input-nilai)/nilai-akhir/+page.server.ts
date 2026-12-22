@@ -10,6 +10,7 @@ import {
 	tableAsesmenEkstrakurikuler
 } from '$lib/server/db/schema';
 import { sanitizeDimensionList } from '$lib/kokurikuler';
+import { relevanMapelUntukMurid } from '$lib/server/mapel-picker';
 import { redirect } from '@sveltejs/kit';
 import { and, asc, eq, inArray } from 'drizzle-orm';
 import type { PageServerLoad } from './$types';
@@ -19,77 +20,6 @@ const PER_PAGE = 20;
 function formatScore(value: number | null | undefined) {
 	if (value == null || Number.isNaN(value)) return null;
 	return Number.parseFloat(value.toFixed(2));
-}
-
-const AGAMA_BASE_SUBJECT = 'Pendidikan Agama dan Budi Pekerti';
-
-const AGAMA_VARIANT_MAP: Record<string, string> = {
-	islam: 'Pendidikan Agama Islam dan Budi Pekerti',
-	kristen: 'Pendidikan Agama Kristen dan Budi Pekerti',
-	protestan: 'Pendidikan Agama Kristen dan Budi Pekerti',
-	katolik: 'Pendidikan Agama Katolik dan Budi Pekerti',
-	katholik: 'Pendidikan Agama Katolik dan Budi Pekerti',
-	hindu: 'Pendidikan Agama Hindu dan Budi Pekerti',
-	budha: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	buddha: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	buddhist: 'Pendidikan Agama Buddha dan Budi Pekerti',
-	khonghucu: 'Pendidikan Agama Khonghucu dan Budi Pekerti',
-	'khong hu cu': 'Pendidikan Agama Khonghucu dan Budi Pekerti',
-	konghucu: 'Pendidikan Agama Khonghucu dan Budi Pekerti'
-};
-
-function normalizeText(value: string | null | undefined) {
-	return value?.trim().toLowerCase() ?? '';
-}
-
-function isAgamaSubject(name: string) {
-	return normalizeText(name).startsWith('pendidikan agama');
-}
-
-function resolveAgamaVariantName(agama: string | null | undefined) {
-	const normalized = normalizeText(agama);
-	return AGAMA_VARIANT_MAP[normalized] ?? null;
-}
-
-type MapelRecord = {
-	id: number;
-	nama: string;
-};
-
-function pickAgamaMapel(records: MapelRecord[], muridAgama: string | null | undefined) {
-	const mapelByName = new Map(records.map((record) => [normalizeText(record.nama), record]));
-	let baseMapel: MapelRecord | null = null;
-	const variantMapel: MapelRecord[] = [];
-	const regularMapel: MapelRecord[] = [];
-
-	for (const record of records) {
-		if (isAgamaSubject(record.nama)) {
-			if (normalizeText(record.nama) === normalizeText(AGAMA_BASE_SUBJECT)) {
-				baseMapel = record;
-			} else {
-				variantMapel.push(record);
-			}
-		} else {
-			regularMapel.push(record);
-		}
-	}
-
-	let chosenAgamaMapel: MapelRecord | null = null;
-	const variantName = resolveAgamaVariantName(muridAgama);
-	if (variantName) {
-		chosenAgamaMapel = mapelByName.get(normalizeText(variantName)) ?? null;
-	}
-	if (!chosenAgamaMapel) {
-		chosenAgamaMapel = baseMapel ?? variantMapel.at(0) ?? null;
-	}
-
-	const result = [...regularMapel];
-	if (chosenAgamaMapel) {
-		result.push(chosenAgamaMapel);
-	}
-
-	result.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
-	return result;
 }
 
 type NilaiAkhirRow = {
@@ -175,9 +105,12 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 	const muridIds = muridRecords.map((murid) => murid.id);
 
 	const rawMapelRecords = await db.query.tableMataPelajaran.findMany({
-		columns: { id: true, nama: true },
+		columns: { id: true, nama: true, urutan: true },
 		where: eq(tableMataPelajaran.kelasId, kelasAktif.id)
 	});
+
+	// Guru mapel can see all subjects on this page (read-only view)
+
 	const mapelIds = rawMapelRecords.map((mapel) => mapel.id);
 
 	await ensureAsesmenSumatifSchema();
@@ -208,7 +141,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 	}
 
 	const rows = muridRecords.map((murid) => {
-		const relevantMapel = pickAgamaMapel(rawMapelRecords, murid.agama);
+		const relevantMapel = relevanMapelUntukMurid(rawMapelRecords, murid.agama);
 		let total = 0;
 		let countDinilai = 0;
 
@@ -311,7 +244,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 	const uniqueMapelCount = new Set(rawMapelRecords.map((mapel) => mapel.nama)).size;
 
 	// compute ekstrakurikuler / kokurikuler counts for the active class so the UI can show them
-	let ekstrakCount = 0;
+	let ekstrakCount: number;
 	try {
 		const ekstrakRows = await db.query.tableEkstrakurikuler.findMany({
 			columns: { id: true },
@@ -323,7 +256,7 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 		ekstrakCount = 0;
 	}
 
-	let kokurikulerCount = 0;
+	let kokurikulerCount: number;
 	try {
 		const kokuriRows = await db.query.tableKokurikuler.findMany({
 			columns: { id: true },
@@ -358,9 +291,8 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 				// try to ensure schema exists (older installs may not have the table)
 				try {
 					// dynamic import of ensure function to avoid hard dependency when table missing
-					const { ensureAsesmenKokurikulerSchema } = await import(
-						'$lib/server/db/ensure-asesmen-kokurikuler'
-					);
+					const { ensureAsesmenKokurikulerSchema } =
+						await import('$lib/server/db/ensure-asesmen-kokurikuler');
 					await ensureAsesmenKokurikulerSchema();
 				} catch {
 					// ignore if ensure not available
@@ -463,9 +395,8 @@ export const load: PageServerLoad = async ({ parent, locals, url, depends }) => 
 			const ekstrIds = ekstrakRows.map((e) => e.id);
 			if (ekstrIds.length > 0 && muridIds.length > 0) {
 				try {
-					const { ensureAsesmenEkstrakurikulerSchema } = await import(
-						'$lib/server/db/ensure-asesmen-ekstrakurikuler'
-					);
+					const { ensureAsesmenEkstrakurikulerSchema } =
+						await import('$lib/server/db/ensure-asesmen-ekstrakurikuler');
 					await ensureAsesmenEkstrakurikulerSchema();
 				} catch {
 					// ignore
